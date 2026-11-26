@@ -128,9 +128,12 @@ function FullDocPreview({ doc }) {
                   <td className="border border-[var(--line)] px-1 py-0.5 break-words">{label}</td>
                   <td className="border border-[var(--line)] px-1 py-0.5 text-center break-words">
                     {r.jenis || (activeDivisi ? (
-                      <select value={activeDivisi} disabled className="input text-[10px] w-full">
+                      <select value={activeDivisi || ''} disabled className="input text-[10px] w-full">
                         <option value="">-- Pilih Divisi --</option>
                         {r.divisi_options?.map?.((d) => <option key={d} value={d}>{d}</option>)}
+                        {activeDivisi && !r.divisi_options?.includes(activeDivisi) && (
+                          <option value={activeDivisi}>{activeDivisi}</option>
+                        )}
                       </select>
                     ) : '-')}
                   </td>

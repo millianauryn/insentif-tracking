@@ -17,6 +17,7 @@ function createPositionsRouter(db, options = {}) {
   const router = express.Router();
   const auth = options.requireAuth || requireAuth;
   const role = options.requireRole || requireRole;
+  const clearCache = options.clearCache;
 
   // List all positions with their branches and criteria (2 query total, bukan per baris).
   // Any authed user (officer picks salesman names for document header).
@@ -76,6 +77,7 @@ function createPositionsRouter(db, options = {}) {
       });
 
       const positionId = create();
+      clearCache?.(req.user.id);
       res.status(201).json({ message: 'Position created', position: { id: positionId, name, sales_code, position_type, join_date, parent_position_id, branch_ids: branch_ids || [], criteria_ids: criteria_ids || [] } });
     } catch (err) {
       console.error('POST /api/positions error:', err);
@@ -133,6 +135,7 @@ function createPositionsRouter(db, options = {}) {
         }
       })();
 
+      clearCache?.(req.user.id);
       res.json({ message: 'Position updated' });
     } catch (err) {
       console.error('PATCH /api/positions/:id error:', err);
@@ -149,6 +152,7 @@ function createPositionsRouter(db, options = {}) {
         return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Position not found' } });
       }
       db.prepare('DELETE FROM positions WHERE id = ?').run(id);
+      clearCache?.(req.user.id);
       res.json({ message: 'Position deleted' });
     } catch (err) {
       console.error('DELETE /api/positions/:id error:', err);

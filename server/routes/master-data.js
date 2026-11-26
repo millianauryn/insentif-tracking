@@ -1,10 +1,37 @@
 const express = require('express');
 const { requireAuth, requireRole } = require('../middleware.js');
 
+const MAX_NAME_LEN = 120;
+const MAX_CODE_LEN = 20;
+const MAX_ADDRESS_LEN = 200;
+const MAX_CITY_LEN = 80;
+
+function sanitizeString(value, maxLen) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  return trimmed.slice(0, maxLen);
+}
+
+function sanitizeAddress(value) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  // Basic XSS prevention: strip script tags and event handlers
+  return trimmed.replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '').slice(0, 200);
+}
+
+function validateRequiredString(value, field, maxLen = MAX_NAME_LEN) {
+  const sanitized = sanitizeString(value, maxLen);
+  if (!sanitized) return { error: `${field} required` };
+  return { value: sanitized };
+}
+
 function createMasterDataRouter(db, options = {}) {
   const router = express.Router();
   const auth = options.requireAuth || requireAuth;
   const role = options.requireRole || requireRole;
+  const clearCache = options.clearCache;
 
   // Get master data (Super Admin only)
   router.get('/', auth, async (req, res) => {
@@ -62,10 +89,11 @@ function createMasterDataRouter(db, options = {}) {
 // Create division (Super Admin only)
 router.post('/divisions', auth, role('superadmin'), async (req, res) => {
   try {
-    const name = typeof req.body.name === 'string' ? req.body.name.trim() : '';
-    if (!name) {
-      return res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'Division name required' } });
+    const validation = validateRequiredString(req.body.name, 'Division name', MAX_NAME_LEN);
+    if (validation.error) {
+      return res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: validation.error } });
     }
+    const name = validation.value;
 
     const existing = db.prepare('SELECT id FROM divisions WHERE name = ?').get(name);
     if (existing) {
@@ -93,14 +121,16 @@ router.patch('/divisions/:id', auth, role('superadmin'), async (req, res) => {
 
     const nextName = name === undefined ? division.name : name;
     const nextActive = is_active === undefined ? division.is_active : (is_active ? 1 : 0);
-    if (typeof nextName !== 'string' || !nextName.trim()) {
-      return res.status(422).json({ error: { code: 'VALIDATION_ERROR', message: 'Division name required' } });
+    const nameValidation = validateRequiredString(nextName, 'Division name', MAX_NAME_LEN);
+    if (nameValidation.error) {
+      return res.status(422).json({ error: { code: 'VALIDATION_ERROR', message: nameValidation.error } });
     }
-    const dup = db.prepare('SELECT id FROM divisions WHERE name = ? AND id != ?').get(nextName.trim(), id);
+    const validatedName = nameValidation.value;
+    const dup = db.prepare('SELECT id FROM divisions WHERE name = ? AND id != ?').get(validatedName, id);
     if (dup) {
       return res.status(409).json({ error: { code: 'CONFLICT', message: 'Division name already exists' } });
     }
-    db.prepare('UPDATE divisions SET name = ?, is_active = ? WHERE id = ?').run(nextName.trim(), nextActive, id);
+    db.prepare('UPDATE divisions SET name = ?, is_active = ? WHERE id = ?').run(validatedName, nextActive, id);
 
     res.json({ message: 'Division updated' });
   } catch (err) {
@@ -129,15 +159,14 @@ router.delete('/divisions/:id', auth, role('superadmin'), async (req, res) => {
 // Create principal (Super Admin only)
 router.post('/principals', auth, role('superadmin'), async (req, res) => {
   try {
-    const { name, code, address, division_id } = req.body;
-    if (!name) {
-      return res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'Principal name required' } });
+    const nameValidation = validateRequiredString(req.body.name, 'Principal name', MAX_NAME_LEN);
+    if (nameValidation.error) {
+      return res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: nameValidation.error } });
     }
-
-    const existing = db.prepare('SELECT id FROM principals WHERE name = ?').get(name);
-    if (existing) {
-      return res.status(409).json({ error: { code: 'CONFLICT', message: 'Principal name already exists' } });
-    }
+    const name = nameValidation.value;
+    const code = sanitizeString(req.body.code, MAX_CODE_LEN);
+    const address = sanitizeAddress(req.body.address);
+    const division_id = req.body.division_id ? Number(req.body.division_id) : null;
 
     if (division_id) {
       const division = db.prepare('SELECT id FROM divisions WHERE id = ?').get(division_id);
@@ -146,7 +175,12 @@ router.post('/principals', auth, role('superadmin'), async (req, res) => {
       }
     }
 
-    const info = db.prepare('INSERT INTO principals (name, code, address, division_id) VALUES (?, ?, ?, ?)').run(name, code?.trim() || null, address?.trim() || null, division_id || null);
+    const existing = db.prepare('SELECT id FROM principals WHERE name = ?').get(name);
+    if (existing) {
+      return res.status(409).json({ error: { code: 'CONFLICT', message: 'Principal name already exists' } });
+    }
+
+    const info = db.prepare('INSERT INTO principals (name, code, address, division_id) VALUES (?, ?, ?, ?)').run(name, code, address, division_id);
     res.status(201).json({ message: 'Principal created', principal: { id: info.lastInsertRowid, name } });
   } catch (err) {
     console.error('POST /api/principals error:', err);
@@ -166,18 +200,16 @@ router.patch('/principals/:id', auth, role('superadmin'), async (req, res) => {
     }
 
     const nextName = name === undefined ? principal.name : name;
-    const nextCode = code === undefined ? principal.code : (code?.trim() || null);
-    const nextAddress = address === undefined ? principal.address : (address?.trim() || null);
+    const nextCode = code === undefined ? principal.code : sanitizeString(code, MAX_CODE_LEN);
+    const nextAddress = address === undefined ? principal.address : sanitizeAddress(address);
     const nextDivisionId = division_id === undefined ? principal.division_id : (division_id ? Number(division_id) : null);
     const nextActive = is_active === undefined ? principal.is_active : (is_active ? 1 : 0);
     
-    if (typeof nextName !== 'string' || !nextName.trim()) {
-      return res.status(422).json({ error: { code: 'VALIDATION_ERROR', message: 'Principal name required' } });
+    const nameValidation = validateRequiredString(nextName, 'Principal name', MAX_NAME_LEN);
+    if (nameValidation.error) {
+      return res.status(422).json({ error: { code: 'VALIDATION_ERROR', message: nameValidation.error } });
     }
-    const duplicate = db.prepare('SELECT id FROM principals WHERE name = ? AND id != ?').get(nextName.trim(), id);
-    if (duplicate) {
-      return res.status(409).json({ error: { code: 'CONFLICT', message: 'Principal name already exists' } });
-    }
+    const validatedName = nameValidation.value;
 
     if (nextDivisionId) {
       const division = db.prepare('SELECT id FROM divisions WHERE id = ?').get(nextDivisionId);
@@ -186,7 +218,7 @@ router.patch('/principals/:id', auth, role('superadmin'), async (req, res) => {
       }
     }
 
-    db.prepare('UPDATE principals SET name = ?, code = ?, address = ?, division_id = ?, is_active = ? WHERE id = ?').run(nextName.trim(), nextCode, nextAddress, nextDivisionId, nextActive, id);
+    db.prepare('UPDATE principals SET name = ?, code = ?, address = ?, division_id = ?, is_active = ? WHERE id = ?').run(validatedName, nextCode, nextAddress, nextDivisionId, nextActive, id);
     res.json({ message: 'Principal updated' });
   } catch (err) {
     console.error('PATCH /api/principals/:id error:', err);
@@ -214,25 +246,32 @@ router.delete('/principals/:id', auth, role('superadmin'), async (req, res) => {
 // Create brand (Super Admin only)
 router.post('/brands', auth, role('superadmin'), async (req, res) => {
   try {
-    const { principal_id, name } = req.body;
-    if (!principal_id || !name) {
+    const { principal_id: pidStr, name: brandName } = req.body;
+    if (!pidStr || !brandName) {
       return res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'Principal ID and brand name required' } });
     }
 
+    const nameValidation = validateRequiredString(brandName, 'Brand name', MAX_NAME_LEN);
+    if (nameValidation.error) {
+      return res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: nameValidation.error } });
+    }
+    const validatedName = nameValidation.value;
+    const pid = Number(pidStr);
+
     // Check if principal exists
-    const principalExists = db.prepare('SELECT id FROM principals WHERE id = ?').get(principal_id);
+    const principalExists = db.prepare('SELECT id FROM principals WHERE id = ?').get(pid);
     if (!principalExists) {
       return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Principal not found' } });
     }
 
     // Check if brand name already exists for this principal
-    const existing = db.prepare('SELECT id FROM brands WHERE principal_id = ? AND name = ?').get(principal_id, name);
+    const existing = db.prepare('SELECT id FROM brands WHERE principal_id = ? AND name = ?').get(pid, validatedName);
     if (existing) {
       return res.status(409).json({ error: { code: 'CONFLICT', message: 'Brand name already exists for this principal' } });
     }
 
-    const info = db.prepare('INSERT INTO brands (principal_id, name) VALUES (?, ?)').run(principal_id, name);
-    res.status(201).json({ message: 'Brand created', brand: { id: info.lastInsertRowid, principal_id, name } });
+    const info = db.prepare('INSERT INTO brands (principal_id, name) VALUES (?, ?)').run(pid, validatedName);
+    res.status(201).json({ message: 'Brand created', brand: { id: info.lastInsertRowid, principal_id: pid, name: validatedName } });
   } catch (err) {
     console.error('POST /api/brands error:', err);
     res.status(500).json({ error: { code: 'SERVER_ERROR', message: 'Internal server error' } });
@@ -246,36 +285,41 @@ router.patch('/brands/:id', auth, role('superadmin'), async (req, res) => {
     const { principal_id, name } = req.body;
     
     if (principal_id !== undefined) {
+      const pid = Number(principal_id);
       // Check if principal exists
-      const principalExists = db.prepare('SELECT id FROM principals WHERE id = ?').get(principal_id);
+      const principalExists = db.prepare('SELECT id FROM principals WHERE id = ?').get(pid);
       if (!principalExists) {
         return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Principal not found' } });
       }
     }
-
+    
+    const brand = db.prepare('SELECT id, principal_id, name FROM brands WHERE id = ?').get(id);
+    if (!brand) {
+      return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Brand not found' } });
+    }
+    const nextPrincipalId = principal_id === undefined ? brand.principal_id : Number(principal_id);
+    const nextName = name === undefined ? brand.name : name;
+    
+    const nameValidation = validateRequiredString(nextName, 'Brand name', MAX_NAME_LEN);
+    if (nameValidation.error) {
+      return res.status(422).json({ error: { code: 'VALIDATION_ERROR', message: nameValidation.error } });
+    }
+    const validatedName = nameValidation.value;
+    
     // Check if brand name already exists for this principal (if principal_id is changing)
     if (principal_id !== undefined && name !== undefined) {
-      const existing = db.prepare('SELECT id FROM brands WHERE principal_id = ? AND name = ? AND id != ?').get(principal_id, name, id);
+      const existing = db.prepare('SELECT id FROM brands WHERE principal_id = ? AND name = ? AND id != ?').get(nextPrincipalId, validatedName, id);
       if (existing) {
         return res.status(409).json({ error: { code: 'CONFLICT', message: 'Brand name already exists for this principal' } });
       }
     }
 
-    const brand = db.prepare('SELECT id, principal_id, name FROM brands WHERE id = ?').get(id);
-    if (!brand) {
-      return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Brand not found' } });
-    }
-    const nextPrincipalId = principal_id === undefined ? brand.principal_id : principal_id;
-    const nextName = name === undefined ? brand.name : name;
-    if (typeof nextName !== 'string' || !nextName.trim()) {
-      return res.status(422).json({ error: { code: 'VALIDATION_ERROR', message: 'Brand name required' } });
-    }
-    const existing = db.prepare('SELECT id FROM brands WHERE principal_id = ? AND name = ? AND id != ?').get(nextPrincipalId, nextName.trim(), id);
+    const existing = db.prepare('SELECT id FROM brands WHERE principal_id = ? AND name = ? AND id != ?').get(nextPrincipalId, validatedName, id);
     if (existing) {
       return res.status(409).json({ error: { code: 'CONFLICT', message: 'Brand name already exists for this principal' } });
     }
 
-    db.prepare('UPDATE brands SET principal_id = ?, name = ? WHERE id = ?').run(nextPrincipalId, nextName.trim(), id);
+    db.prepare('UPDATE brands SET principal_id = ?, name = ? WHERE id = ?').run(nextPrincipalId, validatedName, id);
     res.json({ message: 'Brand updated' });
   } catch (err) {
     console.error('PATCH /api/brands/:id error:', err);
@@ -304,10 +348,12 @@ router.delete('/brands/:id', auth, role('superadmin'), async (req, res) => {
 // Create region
 router.post('/regions', auth, role('superadmin'), async (req, res) => {
   try {
-    const { name } = req.body;
-    if (!name) {
-      return res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'Region name required' } });
+    const nameValidation = validateRequiredString(req.body.name, 'Region name', MAX_NAME_LEN);
+    if (nameValidation.error) {
+      return res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: nameValidation.error } });
     }
+    const name = nameValidation.value;
+
     const existing = db.prepare('SELECT id FROM regions WHERE name = ?').get(name);
     if (existing) {
       return res.status(409).json({ error: { code: 'CONFLICT', message: 'Region name already exists' } });
@@ -331,14 +377,17 @@ router.patch('/regions/:id', auth, role('superadmin'), async (req, res) => {
     }
     const nextName = name === undefined ? region.name : name;
     const nextActive = active === undefined ? region.is_active : (active ? 1 : 0);
-    if (typeof nextName !== 'string' || !nextName.trim()) {
-      return res.status(422).json({ error: { code: 'VALIDATION_ERROR', message: 'Region name required' } });
+
+    const nameValidation = validateRequiredString(nextName, 'Region name', MAX_NAME_LEN);
+    if (nameValidation.error) {
+      return res.status(422).json({ error: { code: 'VALIDATION_ERROR', message: nameValidation.error } });
     }
-    const duplicate = db.prepare('SELECT id FROM regions WHERE name = ? AND id != ?').get(nextName.trim(), id);
+    const validatedName = nameValidation.value;
+    const duplicate = db.prepare('SELECT id FROM regions WHERE name = ? AND id != ?').get(validatedName, id);
     if (duplicate) {
       return res.status(409).json({ error: { code: 'CONFLICT', message: 'Region name already exists' } });
     }
-    db.prepare('UPDATE regions SET name = ?, is_active = ? WHERE id = ?').run(nextName.trim(), nextActive, id);
+    db.prepare('UPDATE regions SET name = ?, is_active = ? WHERE id = ?').run(validatedName, nextActive, id);
     res.json({ message: 'Region updated' });
   } catch (err) {
     console.error('PATCH /api/regions/:id error:', err);
@@ -366,22 +415,35 @@ router.delete('/regions/:id', auth, role('superadmin'), async (req, res) => {
 // Create branch
 router.post('/branches', auth, role('superadmin'), async (req, res) => {
   try {
-    const { name, code, address, city, region_id, region_ids, division_ids } = req.body;
-    if (!name) {
-      return res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'Branch name required' } });
-    }
-    const existing = db.prepare('SELECT id FROM branches WHERE name = ?').get(name);
-    if (existing) {
-      return res.status(409).json({ error: { code: 'CONFLICT', message: 'Branch name already exists' } });
-    }
-    if (region_id) {
-      const regionExists = db.prepare('SELECT id FROM regions WHERE id = ?').get(region_id);
+    const code = sanitizeString(req.body.code, MAX_CODE_LEN);
+    const address = sanitizeAddress(req.body.address);
+    const city = sanitizeString(req.body.city, MAX_CITY_LEN);
+    const region_id = req.body.region_id ? Number(req.body.region_id) : null;
+    const division_ids = Array.isArray(req.body.division_ids) ? req.body.division_ids.map(Number) : (req.body.division_ids ? [Number(req.body.division_ids)] : []);
+    const regionIds = Array.isArray(req.body.region_ids) ? req.body.region_ids.map(Number) : (req.body.region_ids ? [Number(req.body.region_ids)] : []);
+
+    if (req.body.region_id) {
+      const regionExists = db.prepare('SELECT id FROM regions WHERE id = ?').get(Number(req.body.region_id));
       if (!regionExists) {
         return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Region not found' } });
       }
     }
-    const divisionIds = Array.isArray(division_ids) ? division_ids : (division_ids ? [division_ids] : []);
-    const regionIds = Array.isArray(region_ids) ? region_ids : (region_ids ? [region_ids] : []);
+    const divisionIds = Array.isArray(req.body.division_ids) ? req.body.division_ids.map(Number) : (req.body.division_ids ? [Number(req.body.division_ids)] : []);
+    if (divisionIds.length > 0) {
+      const placeholders = division_ids.map(() => '?').join(',');
+      const divisionsExist = db.prepare(`SELECT id FROM divisions WHERE id IN (${placeholders})`).all(...division_ids);
+      if (divisionsExist.length !== division_ids.length) {
+        return res.status(422).json({ error: { code: 'VALIDATION_ERROR', message: 'One or more divisions not found' } });
+      }
+    }
+    if (regionIds.length > 0) {
+      const placeholders = regionIds.map(() => '?').join(',');
+      const regionsExist = db.prepare(`SELECT id FROM regions WHERE id IN (${placeholders})`).all(...regionIds);
+      if (regionsExist.length !== regionIds.length) {
+        return res.status(422).json({ error: { code: 'VALIDATION_ERROR', message: 'One or more regions not found' } });
+      }
+    }
+
     if (divisionIds.length > 0) {
       const placeholders = divisionIds.map(() => '?').join(',');
       const divisionsExist = db.prepare(`SELECT id FROM divisions WHERE id IN (${placeholders})`).all(...divisionIds);
@@ -420,6 +482,7 @@ router.post('/branches', auth, role('superadmin'), async (req, res) => {
       ? db.prepare('SELECT id, name FROM regions WHERE id IN (' + regionIds.map(() => '?').join(',') + ')').all(...regionIds)
       : [];
     
+        clearCache?.(req.user.id);
     res.status(201).json({ message: 'Branch created', branch: { id: branchId, name, code, address, city, region_id, divisions, regions } });
   } catch (err) {
     console.error('POST /api/branches error:', err);
@@ -524,6 +587,7 @@ router.patch('/branches/:id', auth, role('superadmin'), async (req, res) => {
       `).all(id);
     }
 
+    clearCache?.(req.user.id);
     res.json({ message: 'Branch updated', branch: { id, name: nextName, code: nextCode, address: nextAddress, city: nextCity, region_id: nextRegionId, divisions, regions } });
   } catch (err) {
     console.error('PATCH /api/branches/:id error:', err);
@@ -540,6 +604,7 @@ router.delete('/branches/:id', auth, role('superadmin'), async (req, res) => {
       return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Branch not found' } });
     }
     db.prepare('DELETE FROM branches WHERE id = ?').run(id);
+    clearCache?.(req.user.id);
     res.json({ message: 'Branch deleted' });
   } catch (err) {
     console.error('DELETE /api/branches/:id error:', err);

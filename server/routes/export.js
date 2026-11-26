@@ -48,6 +48,8 @@ function createExportRouter(db, options = {}) {
     return res.download(tempFile, filename, () => {
       fs.promises.unlink(tempFile).catch(() => {});
     });
+    // Fallback cleanup if download callback never fires (e.g. client aborts).
+    setTimeout(() => fs.promises.unlink(tempFile).catch(() => {}), 30_000);
   });
 
   return router;

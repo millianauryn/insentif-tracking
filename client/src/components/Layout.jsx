@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { Button } from './ui/button';
+import Modal from './Modal';
 import {
   LayoutDashboard,
   Database,
@@ -9,13 +10,23 @@ import {
   Crown,
   ChevronDown,
   LogOut,
+  Lock,
   Menu,
   X,
   Clock,
+  RefreshCw,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import Avatar from './Avatar';
 import pbgLogo from '../assets/logo-pbg.png';
+import { changePassword, errMsg } from '../api';
+
+// Hanya tampilkan halaman Sinkron AGLiS di localhost (development), bukan di Tailscale/production
+function isLocalhost() {
+  if (typeof window === 'undefined') return true;
+  const host = window.location.hostname;
+  return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
+}
 
 const NAV = [
   { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, end: true },
@@ -166,6 +177,17 @@ function SideNav({ onNavigate, collapsed = false, onToggle }) {
           )}
         </div>
 
+        {isSuper && isLocalhost() && (() => {
+          const Icon = RefreshCw;
+          const active = location.pathname === '/master/aglis';
+          return (
+            <NavLink to="/master/aglis" className={itemClass(active)} onClick={onNavigate} title={collapsed ? 'Sinkron AGLiS' : undefined}>
+              <Icon size={17} color={active ? '#0c5848' : '#6c7a73'} />
+              {!collapsed && <span className="flex-1">Sinkron AGLiS</span>}
+            </NavLink>
+          );
+        })()}
+
         {isSuper && (
           <NavLink to="/master" className={itemClass(location.pathname.startsWith('/master'))} onClick={onNavigate} title={collapsed ? 'Data Master' : undefined}>
             <Database size={17} color={location.pathname.startsWith('/master') ? '#0c5848' : '#6c7a73'} />
@@ -202,9 +224,15 @@ function SideNav({ onNavigate, collapsed = false, onToggle }) {
 }
 
 export default function Layout({ title, breadcrumb = [], actions, children }) {
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
   const [open, setOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
+  const [changePwdOpen, setChangePwdOpen] = useState(false);
+  const [changePwdLoading, setChangePwdLoading] = useState(false);
+  const [changePwdCurrent, setChangePwdCurrent] = useState('');
+  const [changePwdNew, setChangePwdNew] = useState('');
+  const [changePwdError, setChangePwdError] = useState('');
+  const [changePwdSuccess, setChangePwdSuccess] = useState('');
   const location = useLocation();
 
   useEffect(() => setOpen(false), [location.pathname, location.search]);
@@ -219,6 +247,29 @@ export default function Layout({ title, breadcrumb = [], actions, children }) {
       window.removeEventListener('insetif-expand', expand);
     };
   }, []);
+
+  const handleChangePassword = async (e) => {
+    e.preventDefault();
+    setChangePwdLoading(true);
+    setChangePwdError('');
+    setChangePwdSuccess('');
+    try {
+      await changePassword(changePwdCurrent, changePwdNew);
+      setChangePwdSuccess('Password berhasil diubah. Silakan login ulang.');
+      setChangePwdCurrent('');
+      setChangePwdNew('');
+      // Auto-close after 2 detik dan logout
+      setTimeout(() => {
+        setChangePwdOpen(false);
+        logout();
+        navigate('/login');
+      }, 2000);
+    } catch (err) {
+      setChangePwdError(errMsg(err));
+    } finally {
+      setChangePwdLoading(false);
+    }
+  };
 
   return (
     <div className="flex min-h-screen overflow-x-hidden">
@@ -277,6 +328,16 @@ export default function Layout({ title, breadcrumb = [], actions, children }) {
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-2.5">
+              <Button
+                aria-label="Keluar"
+                title="Keluar"
+                size="icon"
+                variant="ghost"
+                onClick={async () => { await logout(); navigate('/login'); }}
+                className="text-ink-500 hover:bg-black/5 hover:text-[#e11d48] hidden sm:flex"
+              >
+                <LogOut size={16} />
+              </Button>
               <LiveClock />
               <div className="hidden sm:block text-right leading-tight">
                 <p className="max-w-[160px] truncate text-[12.5px] font-bold text-ink-900">
@@ -287,6 +348,22 @@ export default function Layout({ title, breadcrumb = [], actions, children }) {
                 </p>
               </div>
               <Avatar name={user?.name || user?.username} color={user?.avatar_color} emoji={user?.avatar_key} size="sm" ring />
+              <Button
+                aria-label="Ganti password"
+                title="Ganti password"
+                size="icon"
+                variant="ghost"
+                onClick={() => {
+                  setChangePwdCurrent('');
+                  setChangePwdNew('');
+                  setChangePwdError('');
+                  setChangePwdSuccess('');
+                  setChangePwdOpen(true);
+                }}
+                className="text-ink-500 hover:bg-black/5"
+              >
+                <Lock size={16} />
+              </Button>
             </div>
           </div>
         </header>
@@ -311,6 +388,55 @@ export default function Layout({ title, breadcrumb = [], actions, children }) {
         <footer className="hidden lg:block px-8 pb-5 text-center text-[11.5px] text-ink-400">
           © 2026 Insetive Tracking · Insentif Sales Management
         </footer>
+
+        {/* Change Password Modal (self) */}
+        <Modal open={changePwdOpen} onClose={() => setChangePwdOpen(false)} title="Ganti Password Saya" width="max-w-md">
+          <form onSubmit={handleChangePassword} className="flex flex-col gap-4">
+            <div>
+              <label className="block text-[12px] font-semibold text-ink-700 mb-1">Password Lama</label>
+              <input
+                type="password"
+                value={changePwdCurrent}
+                onChange={(e) => setChangePwdCurrent(e.target.value)}
+                placeholder="Masukkan password lama"
+                className="input w-full"
+                disabled={changePwdLoading}
+                required
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-semibold text-ink-700 mb-1">Password Baru</label>
+              <input
+                type="password"
+                value={changePwdNew}
+                onChange={(e) => setChangePwdNew(e.target.value)}
+                placeholder="Masukkan password baru (minimal 6 karakter)"
+                className="input w-full"
+                disabled={changePwdLoading}
+                required
+              />
+            </div>
+            {changePwdError && (
+              <div className="p-3 rounded-lg border border-red-200 bg-red-50 text-red-700 text-sm">
+                {changePwdError}
+              </div>
+            )}
+            {changePwdSuccess && (
+              <div className="p-3 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-700 text-sm">
+                {changePwdSuccess}
+              </div>
+            )}
+            <div className="flex justify-end gap-2 pt-4">
+              <Button type="button" variant="ghost" onClick={() => setChangePwdOpen(false)} disabled={changePwdLoading}>
+                Batal
+              </Button>
+              <Button type="submit" primary disabled={changePwdLoading || !changePwdCurrent || !changePwdNew}>
+                {changePwdLoading ? 'Mengubah…' : 'Simpan'}
+              </Button>
+            </div>
+          </form>
+        </Modal>
+
       </div>
     </div>
   );

@@ -47,6 +47,13 @@ const percentValue = (row) => {
   return Number.isFinite(n) ? n / 100 : 0;
 };
 
+// Excel treats cell values starting with =, +, -, @ as formulas when opened.
+// Prefix user-controlled strings so they are always text, never executable formulas.
+const safeText = (value) => {
+  if (typeof value === 'string' && /^[=+@-]/.test(value)) return `\t${value}`;
+  return value;
+};
+
 const THIN = { style: 'thin', color: { argb: 'FFB7C3CE' } };
 const BORDER = { top: THIN, left: THIN, bottom: THIN, right: THIN };
 const FILL_HEADER = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE8EEF3' } };
@@ -85,10 +92,10 @@ function buildDetailSheet(workbook, doc, sheetName, code, positionMaps) {
   ws.getRow(2).height = 30;
 
   const meta = [
-    [4, 'Kode & Nama', `:  ${code} - ${doc.salesman || '-'}`],
+    [4, 'Kode & Nama', `:  ${safeText(code)} - ${safeText(doc.salesman || '-')}`],
     [5, 'Jabatan', `:  ${jabatan(doc)}`],
-    [6, 'Produk Pegangan', `:  ${doc.divisi || doc.product || 'Multi-Principal & All Brand Team'}`],
-    [7, 'Periode Bulan', `:  ${rangeLabel(doc.period, doc.period_end)}`],
+    [6, 'Produk Pegangan', `:  ${safeText(doc.divisi || doc.product || 'Multi-Principal & All Brand Team')}`],
+    [7, 'Periode Bulan', `:  ${safeText(rangeLabel(doc.period, doc.period_end))}`],
   ];
   meta.forEach(([row, label, value]) => {
     const left = ws.getCell(row, 2);
@@ -115,8 +122,8 @@ function buildDetailSheet(workbook, doc, sheetName, code, positionMaps) {
     const brandId = row.brand_id ? String(row.brand_id) : '';
     const brandName = (brandId && positionMaps.brands.get(brandId)) || row.label || '-';
     ws.getCell(excelRow, 2).value = index + 1;
-    ws.getCell(excelRow, 3).value = principalName;
-    ws.getCell(excelRow, 4).value = brandName;
+    ws.getCell(excelRow, 3).value = safeText(principalName);
+    ws.getCell(excelRow, 4).value = safeText(brandName);
     ws.getCell(excelRow, 5).value = 1;
     ws.getCell(excelRow, 6).value = num(row.achievement) / 100;
     ws.getCell(excelRow, 5).numFmt = '0.0%';
@@ -215,11 +222,37 @@ function buildExportWorkbook(db, documents) {
   workbook.creator = 'Insetive Tracking';
   workbook.calcProperties.fullCalcOnLoad = true;
 
-  const principals = new Map(db.prepare('SELECT id, name FROM principals').all().map((r) => [String(r.id), r.name]));
-  const brands = new Map(db.prepare('SELECT id, name FROM brands').all().map((r) => [String(r.id), r.name]));
+  // Collect only IDs referenced by the documents being exported (not all master data).
+  const refPrincipalIds = new Set();
+  const refBrandIds = new Set();
+  const refPositionIds = new Set();
+  for (const doc of documents) {
+    if (doc.position_id) refPositionIds.add(String(doc.position_id));
+    if (doc.salesman_position_id) refPositionIds.add(String(doc.salesman_position_id));
+    for (const row of doc.golongan_rows || []) {
+      if (row.principal_id) refPrincipalIds.add(String(row.principal_id));
+      if (row.brand_id) refBrandIds.add(String(row.brand_id));
+    }
+  }
+
+  const loadMap = (table, idCol, nameCol, ids) => {
+    if (!ids.length) return new Map();
+    const placeholders = [...ids].map(() => '?').join(',');
+    return new Map(
+      db.prepare(`SELECT ${idCol}, ${nameCol} FROM ${table} WHERE ${idCol} IN (${placeholders})`).all(...[...ids]).map((r) => [String(r[idCol]), r[nameCol]])
+    );
+  };
+
+  const principals = loadMap('principals', 'id', 'name', refPrincipalIds);
+  const brands = loadMap('brands', 'id', 'name', refBrandIds);
   const positionMaps = { principals, brands };
 
-  const positionById = new Map(db.prepare('SELECT id, name, sales_code, position_type FROM positions').all().map((r) => [String(r.id), r]));
+  const positionById = loadMap('positions', 'id', 'name', refPositionIds);
+  // Attach sales_code and position_type for positionById entries
+  for (const [id, p] of positionById) {
+    const full = db.prepare('SELECT sales_code, position_type FROM positions WHERE id = ?').get(id);
+    if (full) { p.sales_code = full.sales_code; p.position_type = full.position_type; }
+  }
   const positionByName = new Map([...positionById.values()].map((p) => [String(p.name).toUpperCase(), p]));
 
   const meta = [];
@@ -261,8 +294,8 @@ function buildExportWorkbook(db, documents) {
     const row = 6 + index;
     const { doc, code } = meta[index];
     ws.getCell(row, 2).value = index + 1;
-    ws.getCell(row, 3).value = code;
-    ws.getCell(row, 4).value = doc.salesman || '-';
+    ws.getCell(row, 3).value = safeText(code);
+    ws.getCell(row, 4).value = safeText(doc.salesman || '-');
     ws.getCell(row, 5).value = jabatan(doc);
     ws.getCell(row, 6).value = { formula: `'${detail.sheetName}'!F${detail.totalRow}` };
     for (let offset = 0; offset < 7; offset += 1) {

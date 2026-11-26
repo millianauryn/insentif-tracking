@@ -8,7 +8,7 @@ import MonthPicker from '../components/MonthPicker';
 import './CompactTable.css';
 import { isGugurCriteria } from '../lib/criteria';
 import { computeTotalFor, computeTotalAutoFor, computeGrandTotal, principalAutoValue, principalValueFor } from '../lib/golongan';
-import { deleteDocument, getDocumentHistory } from '../api';
+import { deleteDocument, getDocumentHistory, fetchCriteriaFiltered } from '../api';
 import { branchRegionIds } from '../lib/orgTree';
 import { parseMoney } from '../lib/money';
 import { terbilang } from '../lib/terbilang';
@@ -419,12 +419,23 @@ export default function Documents({
   salesDivisi, setSalesDivisi,
   masterData = EMPTY_MASTER,
   positions = [],
+  width = '100%', // customizable width for the editor preview
 }) {
   const canEdit = ['superadmin', 'officer'].includes(user.role);
 
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyData, setHistoryData] = useState(null);
   const [historyLoading, setHistoryLoading] = useState(false);
+  // Sembunyikan tombol Sinkron AGLiS di production/Tailscale, hanya aktif di localhost.
+function isLocalhost() {
+  if (typeof window === 'undefined') return true;
+  const host = window.location.hostname;
+  return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
+}
+
+const [aglisSyncBusy, setAglisSyncBusy] = useState(false);
+  const [aglisSyncMessage, setAglisSyncMessage] = useState('');
+  const [aglisSyncError, setAglisSyncError] = useState('');
 
   const openHistory = async () => {
     if (!documentId) return;
@@ -569,6 +580,64 @@ export default function Documents({
     }
   };
 
+  const handleSyncAglisCriteria = async () => {
+    if (aglisSyncBusy) return;
+    if (!period) {
+      setAglisSyncError('Pilih bulan terlebih dahulu.');
+      return;
+    }
+    const month = period.replace(' ', '-'); // "November 2026" -> "November-2026"
+    // AGLiS expects YYYY-MM; convert Indonesian month name to number
+    const monthMap = {
+      Januari: 1, Februari: 2, Maret: 3, April: 4, Mei: 5, Juni: 6,
+      Juli: 7, Agustus: 8, September: 9, Oktober: 10, November: 11, Desember: 12,
+    };
+    const [monthName, yearStr] = month.split('-');
+    const monthNum = monthMap[monthName.trim()];
+    const year = Number(yearStr.trim());
+    if (!monthNum || !year) {
+      setAglisSyncError('Format bulan tidak valid.');
+      return;
+    }
+    const aglisMonth = `${String(year)}-${String(monthNum).padStart(2, '0')}`;
+    const params = { month: aglisMonth };
+    if (areaName) params.area = areaName;
+    if (branchName) params.cabang = branchName;
+    if (sales.name) params.sales = sales.name;
+
+    setAglisSyncBusy(true);
+    setAglisSyncError('');
+    setAglisSyncMessage('Mengambil kriteria dari AGLiS…');
+    try {
+      const result = await fetchCriteriaFiltered(params);
+      const criteria = result.criteria || [];
+      if (criteria.length === 0) {
+        setAglisSyncMessage('Tidak ada kriteria yang cocok dengan filter yang dipilih.');
+        return;
+      }
+      // Clear existing brand/principal rows, keep divisi/total rows
+      setGolonganRows((current) => {
+        const kept = current.filter((r) => r.type === 'divisi' || r.type === 'total-divisi' || r.type === 'total');
+        const newRows = criteria.map((c, i) => ({
+          id: `criteria-${c.code}-${i}`,
+          label: c.name,
+          type: 'brand',
+          isGroup: false,
+          divisi: areaName || '',
+          target: 100,
+          achievement: '',
+        }));
+        return [...kept, ...newRows];
+      });
+      setAglisSyncMessage(`Berhasil sinkronisasi ${criteria.length} kriteria dari AGLiS.`);
+      setAglisSyncError('');
+    } catch (err) {
+      setAglisSyncError(errMsg(err));
+    } finally {
+      setAglisSyncBusy(false);
+    }
+  };
+
   const grand = computeGrandTotal(golonganRows);
   const totals = { target: grand.target, achievement: grand.achievement };
   totals.percentage = totals.target > 0 ? (totals.achievement / totals.target) * 100 : 0;
@@ -629,6 +698,16 @@ export default function Documents({
           {documentId && canEdit && onDelete && (
             <Button className="button secondary text-button danger" type="button" onClick={handleDelete}>Hapus Dokumen</Button>
           )}
+          {canEdit && isLocalhost() && (
+            <Button
+              className="button secondary"
+              type="button"
+              onClick={handleSyncAglisCriteria}
+              disabled={aglisSyncBusy}
+            >
+              {aglisSyncBusy ? 'Mengambil…' : 'Sinkron AGLiS'}
+            </Button>
+          )}
           {documentId && (
             <Button className="button secondary" type="button" onClick={openHistory} disabled={historyLoading}>
               {historyLoading ? 'Memuat...' : 'Riwayat'}
@@ -636,6 +715,16 @@ export default function Documents({
           )}
         </div>
       </div>
+      {aglisSyncError && (
+        <div className="mb-3 p-3 rounded-lg border border-red-200 bg-red-50 text-red-700 text-sm">
+          {aglisSyncError}
+        </div>
+      )}
+      {aglisSyncMessage && !aglisSyncBusy && (
+        <div className="mb-3 p-3 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-700 text-sm">
+          {aglisSyncMessage}
+        </div>
+      )}
 
       <div className="print-header">
         <div className="print-title">
@@ -714,7 +803,7 @@ export default function Documents({
         </div>
       </section>
 
-      <section className="content-card info-card print-section">
+      <section className="content-card info-card print-section" style={{ width }}>
         <div className="doc-header">
           <div className="doc-meta">
             <div><strong>Wilayah:</strong><span>{wilayah}</span></div>

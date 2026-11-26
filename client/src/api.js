@@ -9,10 +9,22 @@ function buildUrl(path) {
   return `${BASE}${rel}`;
 }
 
+function getCookie(name) {
+  const value = `; ${document.cookie}`;
+  const parts = value.split(`; ${name}=`);
+  if (parts.length === 2) return parts.pop().split(';').shift();
+  return null;
+}
+
 async function raw(method, path, { params, data, timeout = 20000 } = {}) {
   const qs = params ? `?${new URLSearchParams(params).toString()}` : '';
   const headers = new Headers();
   if (data !== undefined) headers.set('Content-Type', 'application/json');
+  // CSRF double-submit: send csrf_token cookie as X-CSRF-Token header on state-changing requests.
+  if (['POST', 'PATCH', 'PUT', 'DELETE'].includes(method)) {
+    const csrf = getCookie('csrf_token');
+    if (csrf) headers.set('X-CSRF-Token', csrf);
+  }
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeout);
   let res;
@@ -88,7 +100,7 @@ export async function downloadExcel(ids) {
 
 export function errMsg(error) {
   if (!error?.response) {
-    return 'Tidak dapat terhubung ke server. Pastikan API berjalan di port 3002.';
+    return 'Tidak dapat terhubung ke server. Pastikan API berjalan di port 3002 (dan VPN aktif untuk AGLiS).';
   }
   if (error.response.status === 429) {
     return 'Terlalu banyak percobaan masuk, coba lagi 1 menit lagi.';
@@ -99,6 +111,20 @@ export function errMsg(error) {
     error?.message ||
     'Terjadi kesalahan.'
   );
+}
+
+export function changePassword(currentPassword, newPassword) {
+  return apiRequest('/api/auth/change-password', {
+    method: 'POST',
+    body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
+  });
+}
+
+export function adminChangePassword(userId, newPassword) {
+  return apiRequest(`/api/auth/change-password/${userId}`, {
+    method: 'POST',
+    body: JSON.stringify({ new_password: newPassword }),
+  });
 }
 
 export function createDocument(input) {
@@ -247,4 +273,12 @@ export function updateBranch(id, input) {
 
 export function deleteBranch(id) {
   return apiRequest(`/api/master-data/branches/${id}`, { method: 'DELETE' })
+}
+
+// AGLiS criteria filtered by area/cabang/sales/month
+export function fetchCriteriaFiltered(params) {
+  return apiRequest('/api/aglis/criteria-filtered', {
+    method: 'POST',
+    body: JSON.stringify(params),
+  });
 }

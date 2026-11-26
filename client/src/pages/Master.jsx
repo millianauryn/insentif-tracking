@@ -1,4 +1,5 @@
 import { useRef, useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Button } from '../components/ui/button';
 import { Badge } from '../components/ui/badge';
 import { Tabs, TabsList, TabsTrigger } from '../components/ui/tabs';
@@ -64,6 +65,7 @@ function InlinePrincipalForm({ division, draft, busy, existing, onChange, onSubm
 
 export default function Master({ data, onRefresh, user }) {
   const confirm = useConfirm();
+  const navigate = useNavigate();
   const [tab, setTab] = useState('division');
   const [masterForm, setMasterForm] = useState(null);
   const [masterBusy, setMasterBusy] = useState(false);
@@ -87,6 +89,11 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
   const [posError, setPosError] = useState('');
   const [posBusy, setPosBusy] = useState(false);
   const [criteria, setCriteria] = useState([]); // criteria_definitions for position assignment
+
+  // Refresh master data when page mounts (e.g., after AGLiS apply from another page)
+  useEffect(() => {
+    onRefresh();
+  }, [onRefresh]);
 
   const masterData = data?.masterData || EMPTY_MASTER;
 
@@ -820,7 +827,7 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
         <div className="section-heading heading-with-action">
           <div>
             <h2>Jabatan User</h2>
-            <p>Kelola jabatan BM, SPV, dan SALES dengan hierarki dan cabang.</p>
+            <p>Tree jabatan per cabang: BM → SPV → SALES. Nama dengan (BM) = jabatan BM. Singkatan cabang dari huruf depan nama.</p>
           </div>
           {!posForm && (
             <Button className="button primary" onClick={() => openPosForm()}>
@@ -844,8 +851,9 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
                       ? masterData.branches.find((b) => b.id === branchIds[0]) || null
                       : null;
                     const name = branch ? branch.name : 'Tanpa Cabang';
+                    const region = branch ? masterData.regions.find((r) => r.id === branch.region_id)?.name || '' : '';
                     if (!byBranchName.has(name)) byBranchName.set(name, []);
-                    byBranchName.get(name).push({ p, branch });
+                    byBranchName.get(name).push({ p, branch, region });
                   });
                   return Array.from(byBranchName.entries()).map(([branchName, branchPositions]) => {
                     const collapsed = !expandedBranches.has(branchName);
@@ -855,22 +863,35 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
                       else next.add(branchName);
                       setExpandedBranches(next);
                     };
+                    const branchObj = branchPositions[0]?.branch;
+                    const regionName = branchPositions[0]?.region || '';
+                    const branchAbbrev = branchObj ? branchObj.name.split(/\s+/).map(w => w[0]).join('').toUpperCase().slice(0,5) : '';
+                    const regionSpan = regionName ? <span className="text-[10px] text-ink-500 ml-2">{regionName}</span> : null;
+                    const goToCabang = () => {
+                      setTab('branch');
+                      setMasterSearch(branchName);
+                      setMasterPage(1);
+                      navigate(`/master?tab=branch&search=${encodeURIComponent(branchName)}`);
+                    };
                     return (
                       <div key={branchName} className={`pos-branch${collapsed ? '' : ' open'}`}>
-                        <button type="button" className="pos-branch-head" onClick={toggleBranch} aria-expanded={!collapsed}>
-                          <span className="pos-branch-chevron"><Icon size={16}><path d="M9 18l6-6-6-6" /></Icon></span>
-                          <span className="pos-branch-name">{branchName}</span>
+                        <div className="flex items-center justify-between">
+                          <button type="button" className="pos-branch-head" onClick={toggleBranch} aria-expanded={!collapsed}>
+                            <span className="pos-branch-chevron"><Icon size={16}><path d="M9 18l6-6-6-6" /></Icon></span>
+                            <span className="pos-branch-name">{branchName} <span className="text-[10px] text-ink-400 ml-2">({branchAbbrev})</span>{regionSpan}</span>
+                          </button>
                           <span className="pos-branch-count">{branchPositions.length} jabatan</span>
-                        </button>
+                        </div>
                         {!collapsed && (
                           <div className="pos-branch-body">
-                            {branchPositions.map(({ p, branch }) => {
+                            {branchPositions.map(({ p, branch, region }) => {
                               const parent = positions.find((x) => x.id === p.parent_position_id);
+                              const displayName = p.name + (p.isBM ? ' (BM)' : '');
                               return (
                                 <div className="admin-row" key={p.id}>
                                   <span className={`text-[10px] font-bold uppercase px-1.5 py-0.5 rounded ${p.position_type === 'BM' ? 'bg-blue-100 text-blue-700' : p.position_type === 'SPV' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}`}>{p.position_type}</span>
                                   <div className="min-w-0 flex-1">
-                                    <strong>{p.sales_code ? `${p.sales_code} ${p.name}` : p.name}</strong>
+                                    <strong>{p.sales_code ? `${p.sales_code} ${displayName}` : displayName}</strong>
                                     <p className="text-[11px] text-ink-400">{p.join_date ? `Masuk: ${new Date(p.join_date).toLocaleDateString('id-ID')}` : '–'}{parent ? ` · ← ${parent.name}` : ''}</p>
                                   </div>
                                   <button className="icon-button" type="button" aria-label={`Edit ${p.name}`} onClick={() => openPosForm(p)}><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>
@@ -1007,7 +1028,6 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
             <p>{config ? config.desc : tab === 'users' ? 'Buat akun officer atau observer dengan akses cabang.' : tab === 'positions' ? 'Kelola jabatan BM, SPV, dan SALES.' : 'Label tersimpan sebagai snapshot saat Draft dibuat.'}</p>
           </div>
         </div>
-
         {isMasterTab && (
           <Tabs value={tab} onValueChange={(v) => { setTab(v); closeMasterForm(); }}>
             <TabsList className="master-tabs" aria-label="Sub-tab data master">

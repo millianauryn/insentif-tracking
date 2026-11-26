@@ -199,49 +199,15 @@ function resolveSalesmanPositionId(db, salesman) {
   const name = String(salesman || '').trim().toLowerCase();
   if (!name) return null;
   const rows = db.prepare('SELECT id FROM positions WHERE lower(trim(name)) = ?').all(name);
+  if (rows.length > 1) {
+    console.warn(`[resolveSalesmanPositionId] ambiguous name "${salesman}" matches ${rows.length} positions; using name fallback`);
+  }
   return rows.length === 1 ? rows[0].id : null;
 }
 
-async function hashPassword(password) {
-  return new Promise((resolve, reject) => {
-    const salt = crypto.randomBytes(16);
-    crypto.scrypt(password, salt, 64, (err, derivedKey) => {
-      if (err) reject(err);
-      else resolve(`${salt.toString('hex')}:${derivedKey.toString('hex')}`);
-    });
-  });
-}
-
-async function verifyPassword(password, encodedHash) {
-  return new Promise((resolve, reject) => {
-    const [saltHex, keyHex] = encodedHash.split(':');
-    if (!saltHex || !keyHex) return reject(new Error('Invalid hash format'));
-    const salt = Buffer.from(saltHex, 'hex');
-    const key = Buffer.from(keyHex, 'hex');
-    crypto.scrypt(password, salt, 64, (err, derivedKey) => {
-      if (err) reject(err);
-      else resolve(crypto.timingSafeEqual(key, derivedKey));
-    });
-  });
-}
-
-function createSession(db, userId) {
-  const token = crypto.randomBytes(32).toString('hex');
-  const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
-  const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(); // 24 hours
-  const stmt = db.prepare(`
-    INSERT INTO sessions (token_hash, user_id, expires_at)
-    VALUES (?, ?, ?)
-  `);
-  stmt.run(tokenHash, userId, expiresAt);
-  return { token, expiresAt };
-}
-
-function deleteSession(db, token) {
-  const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
-  const stmt = db.prepare('DELETE FROM sessions WHERE token_hash = ?');
-  stmt.run(tokenHash);
-}
+// hashPassword/verifyPassword/createSession/deleteSession are in auth.js — db.js
+// should not re-implement them. Import from auth instead.
+const { hashPassword: authHashPassword } = require('./auth.js');
 
 async function seedDatabase(db) {
   db.prepare("INSERT OR IGNORE INTO document_formats (name, version, active) VALUES ('Default', '1', 1)").run();
@@ -266,24 +232,23 @@ async function seedDatabase(db) {
     return;
   }
 
-  // Create Super Admin from environment variables
+  // Create Super Admin from environment variables (warning only — server must start
+  // even without SUPERADMIN_PASSWORD; create the admin later via /api/users).
   const username = process.env.SUPERADMIN_USERNAME || 'superadmin';
   const password = process.env.SUPERADMIN_PASSWORD;
   if (!password) {
-    throw new Error('SUPERADMIN_PASSWORD environment variable is required for initial seeding');
+    console.warn('WARNING: SUPERADMIN_PASSWORD not set — skipping superadmin seed. Set it and restart, or create the admin via /api/users.');
+  } else if (!validateUsername(username) || !validatePassword(password)) {
+    console.warn('WARNING: SUPERADMIN credentials invalid — skipping superadmin seed.');
+  } else {
+    const passwordHash = await authHashPassword(password);
+    const insertUser = db.prepare(`
+      INSERT INTO users (username, password_hash, role, created_by, active)
+      VALUES (?, ?, 'superadmin', NULL, 1)
+    `);
+    const info = insertUser.run(username, passwordHash);
+    console.log(`Seeded Super Admin user: ${username} (id: ${info.lastInsertRowid})`);
   }
-  if (!validateUsername(username) || !validatePassword(password)) {
-    throw new Error('SUPERADMIN_USERNAME must be lowercase and SUPERADMIN_PASSWORD must contain at least 6 characters');
-  }
-
-  const passwordHash = await hashPassword(password);
-
-  const insertUser = db.prepare(`
-    INSERT INTO users (username, password_hash, role, created_by, active)
-    VALUES (?, ?, 'superadmin', NULL, 1)
-  `);
-  const info = insertUser.run(username, passwordHash);
-  console.log(`Seeded Super Admin user: ${username} (id: ${info.lastInsertRowid})`);
 
 }
 
@@ -292,8 +257,4 @@ module.exports = {
   migrateDatabase,
   seedDatabase,
   resolveSalesmanPositionId,
-  hashPassword,
-  verifyPassword,
-  createSession,
-  deleteSession,
 };
