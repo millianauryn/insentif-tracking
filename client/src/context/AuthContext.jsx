@@ -3,6 +3,18 @@ import { api } from '../api';
 
 const AuthContext = createContext(null);
 
+// Pembanding isi user: refreshUser tidak perlu mengganti objek bila datanya sama
+// (identitas objek yang berubah memicu ulang efek yang bergantung pada `user`).
+export function sameUserSnapshot(a, b) {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  try {
+    return JSON.stringify(a) === JSON.stringify(b);
+  } catch {
+    return false;
+  }
+}
+
 export function AuthProvider({ children }) {
   // TIDAK ada data user di localStorage/browser storage —
   // satu-satunya sumber = backend via cookie httpOnly (/auth/me).
@@ -42,7 +54,7 @@ export function AuthProvider({ children }) {
   async function refreshUser() {
     try {
       const res = await api.get('/auth/me');
-      setUser(res.user);
+      setUser((prev) => (sameUserSnapshot(prev, res.user) ? prev : res.user));
     } catch {
       // sesi habis: biarkan route guard yang mengarahkan ke login
     }
