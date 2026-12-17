@@ -1,4 +1,4 @@
-import { useRef, useState, useEffect } from 'react';
+import { Fragment, useCallback, useRef, useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button } from '../components/ui/button';
 import { Badge } from '../components/ui/badge';
@@ -12,12 +12,16 @@ import {
   createBranch, updateBranch, deleteBranch,
   createUser, updateUser, deleteUser, updateCriteria,
   listPositions, createPosition, updatePosition, deletePosition, listCriteria,
+  getPageAccess, setPageAccess,
+  downloadMasterTemplate, importMasterWorkbook, errMsg,
 } from '../api';
 import Icon from '../components/Icon';
 import Avatar from '../components/Avatar';
 import PickerChips from '../components/PickerChips';
+import { PageAccessMatrix } from './PageAccessMatrix';
+import { useAuth } from '../context/AuthContext';
 import { useConfirm } from '../components/Confirm';
-import { parentOptionsFor, keepValidParent } from '../lib/positionFilters';
+import { parentOptionsFor, isPositionActive, nextPositionActive, isBMFromName, getSPVName } from '../lib/positionFilters';
 
 // Akibat hapus per jenis — cascade ada di schema.sql, disebut eksplisit di dialog
 // supaya tidak ada data ikut hilang diam-diam.
@@ -63,9 +67,39 @@ function InlinePrincipalForm({ division, draft, busy, existing, onChange, onSubm
   );
 }
 
+// Baris jabatan di Data Master > Jabatan User.
+// Indikator status: hijau = aktif, merah = nonaktif. Jabatan nonaktif tetap ada
+// di database, hanya tidak terlihat oleh officer & observer (filter di server).
+// Kolom SPV menampilkan nama atasan (parent position) jika ada.
+export function PositionRow({ p, positions, onEdit, onToggle, onDelete }) {
+  const isActive = isPositionActive(p);
+  const isBM = isBMFromName(p);
+  const spvName = getSPVName(p, positions);
+  // Nama tampil: hapus awalan "PT " jika ada, jangan tambahkan "(BM)" lagi karena
+  // position_type badge sudah menunjukkan BM/SPV/SALES.
+  const displayName = p.name.replace(/^PT\s+/i, '');
+  return (
+    <div className="admin-row">
+      <span className={`pos-dot ${isActive ? 'on' : 'off'}`} role="img" aria-label={`Status ${p.name}: ${isActive ? 'Aktif' : 'Nonaktif'}`} title={isActive ? 'Aktif' : 'Nonaktif'} />
+      <span className={`text-[10px] font-bold uppercase px-1.5 py-0.5 rounded ${p.position_type === 'BM' ? 'bg-blue-100 text-blue-700' : p.position_type === 'SPV' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}`}>{p.position_type}</span>
+      {spvName && (
+        <span className="text-[10px] text-ink-400 px-1">SPV: {spvName.replace(/^PT\s+/i, '')}</span>
+      )}
+      <div className="min-w-0 flex-1">
+        <strong className={isActive ? '' : 'pos-inactive-name'}>{p.sales_code ? `${p.sales_code} ${displayName}` : displayName}</strong>
+        <p className="text-[11px] text-ink-400">{p.join_date ? `Masuk: ${new Date(p.join_date).toLocaleDateString('id-ID')}` : '–'}</p>
+      </div>
+      <button className="icon-button" type="button" aria-label={`${isActive ? 'Nonaktifkan' : 'Aktifkan'} ${p.name}`} title={`${isActive ? 'Nonaktifkan' : 'Aktifkan'} ${p.name}`} onClick={onToggle}><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.8 0"/></svg></button>
+      <button className="icon-button" type="button" aria-label={`Edit ${p.name}`} onClick={onEdit}><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>
+      <button className="icon-button" type="button" aria-label={`Hapus ${p.name}`} onClick={onDelete}><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18M8 6V4h8v2M19 6l-1-14H6L5 6"/></svg></button>
+    </div>
+  );
+}
+
 export default function Master({ data, onRefresh, user }) {
   const confirm = useConfirm();
   const navigate = useNavigate();
+  const { refreshUser } = useAuth();
   const [tab, setTab] = useState('division');
   const [masterForm, setMasterForm] = useState(null);
   const [masterBusy, setMasterBusy] = useState(false);
@@ -75,6 +109,29 @@ export default function Master({ data, onRefresh, user }) {
   const [expandedDivisions, setExpandedDivisions] = useState(new Set());
   const [expandedBranches, setExpandedBranches] = useState(new Set());
   const [inlinePrincipal, setInlinePrincipal] = useState({}); // divisionId -> {name, code, busy}
+  const [importReport, setImportReport] = useState(null);
+  const [importBusy, setImportBusy] = useState(false);
+  const importFileRef = useRef(null);
+
+  const handleImportFile = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setImportBusy(true);
+    try {
+      const report = await importMasterWorkbook(file);
+      setImportReport(report);
+      onRefresh();
+    } catch (err) {
+      setImportReport({ error: errMsg(err) });
+    } finally {
+      setImportBusy(false);
+    }
+  };
+
+  const handleDownloadTemplate = async () => {
+    try { await downloadMasterTemplate(); } catch (err) { setImportReport({ error: errMsg(err) }); }
+  };
 
   // Akun tab state
   const [form, setForm] = useState({ username: '', password: '', role: 'officer', branch_ids: [], avatar_key: '', avatar_color: AVATAR_COLORS[0] });
@@ -90,24 +147,50 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
   const [posBusy, setPosBusy] = useState(false);
   const [criteria, setCriteria] = useState([]); // criteria_definitions for position assignment
 
-  // Refresh master data when page mounts (e.g., after AGLiS apply from another page)
+  // Akses Halaman tab state
+  const [pageAccessData, setPageAccessData] = useState(null);
+  const [pageAccessError, setPageAccessError] = useState('');
+  const [pageAccessSaving, setPageAccessSaving] = useState(null);
+
+  // Refresh master data when page mounts.
   useEffect(() => {
     onRefresh();
   }, [onRefresh]);
 
   const masterData = data?.masterData || EMPTY_MASTER;
 
-  // Load positions + criteria when tab is active
+  // Load positions + criteria once on mount (dipakai hitungan tab dan form jabatan/akun)
   useEffect(() => {
-    if (tab === 'positions') {
-      Promise.all([listPositions(), listCriteria()])
-        .then(([r, c]) => { setPositions(r.positions || []); setCriteria(c.criteria || []); })
-        .catch(() => { setPositions([]); setCriteria([]); });
+    Promise.all([listPositions(), listCriteria()])
+      .then(([r, c]) => { setPositions(r.positions || []); setCriteria(c.criteria || []); })
+      .catch(() => { setPositions([]); setCriteria([]); });
+  }, []);
+
+  // Akses Halaman: muat sekali saat tab dibuka, lalu simpan per sel.
+  const loadPageAccess = useCallback(async () => {
+    setPageAccessError('');
+    try { setPageAccessData(await getPageAccess()); } catch (err) { setPageAccessError(errMsg(err)); }
+  }, []);
+
+  useEffect(() => {
+    if (tab === 'access' && !pageAccessData) loadPageAccess();
+  }, [tab, pageAccessData, loadPageAccess]);
+
+  const togglePageAccess = async (role, pageKey, allowed) => {
+    setPageAccessSaving(`${role}:${pageKey}`);
+    try {
+      await setPageAccess(role, pageKey, allowed);
+      setPageAccessData((prev) => (prev
+        ? { ...prev, access: { ...prev.access, [role]: { ...prev.access[role], [pageKey]: allowed } } }
+        : prev));
+      await refreshUser?.();
+    } catch (err) {
+      await loadPageAccess(); // sel kembali ke nilai server
+      setPageAccessError(errMsg(err));
+    } finally {
+      setPageAccessSaving(null);
     }
-    if (tab === 'users') {
-      listPositions().then((r) => setPositions(r.positions || [])).catch(() => setPositions([]));
-    }
-  }, [tab]);
+  };
 
   const masterTabs = [
     { key: 'division', label: 'Divisi', icon: <Icon><path d="M4 4h16v16H4z"/><path d="M8 8h8M8 12h8M8 16h5"/></Icon> },
@@ -117,6 +200,7 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
     { key: 'branch', label: 'Cabang', icon: <Icon><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></Icon> },
     { key: 'positions', label: 'Jabatan User', icon: <Icon><path d="M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></Icon> },
     { key: 'users', label: 'Akun', icon: <Icon><path d="M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></Icon> },
+    { key: 'access', label: 'Akses Halaman', icon: <Icon><path d="M4 6h16M4 12h16M4 18h10"/><path d="M18 16v4M16 18h4"/></Icon> },
     { key: 'criteria', label: 'Kriteria Dokumen', icon: <Icon><path d="M4 5h16v14H4z"/><path d="M8 10h8M8 14h5"/></Icon> },
   ];
 
@@ -124,14 +208,21 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
   const getItems = (key) => masterData[plural[key] ?? `${key}s`] || [];
   const getActiveItems = (key) => getItems(key).filter((item) => item.is_active !== 0 && item.active !== 0);
 
+  const tabCount = (key) => {
+    if (key === 'positions') return positions.length;
+    if (key === 'criteria') return criteria.length || (data?.criteria?.length || 0);
+    if (key === 'users') return data?.users?.length || 0;
+    if (key === 'access') return pageAccessData ? Object.values(pageAccessData.access || {}).reduce((n, pages) => n + Object.values(pages).filter(Boolean).length, 0) : 0;
+    return getItems(key).length;
+  };
+
   const isMasterTab = ['division', 'principal', 'brand', 'region', 'branch'].includes(tab);
 
   const filteredItems = getItems(tab).filter((item) =>
     item.name.toLowerCase().includes(masterSearch.toLowerCase()) ||
     (item.code && item.code.toLowerCase().includes(masterSearch.toLowerCase()))
   );
-  const totalPages = Math.ceil(filteredItems.length / masterLimit) || 1;
-  const pagedItems = filteredItems.slice((masterPage - 1) * masterLimit, masterPage * masterLimit);
+  const pagedItems = filteredItems;
 
   const openCreateForm = (key) => {
     const defaults = {
@@ -180,8 +271,9 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
       } else if (_tab === 'branch') {
         const divisionIds = (payload.division_ids || []).map(Number);
         const regionIds = (payload.region_ids || []).map(Number);
-        if (_isNew) await createBranch({ name: payload.name.trim(), code: payload.code?.trim() || null, address: payload.address?.trim() || null, city: payload.city?.trim() || null, division_ids: divisionIds, region_ids: regionIds });
-        else await updateBranch(id, { name: payload.name.trim(), code: payload.code?.trim() || null, address: payload.address?.trim() || null, city: payload.city?.trim() || null, division_ids: divisionIds, region_ids: regionIds, is_active: payload.is_active ? 1 : 0 });
+        const regionId = regionIds[0] || null;
+        if (_isNew) await createBranch({ name: payload.name.trim(), code: payload.code?.trim() || null, address: payload.address?.trim() || null, city: payload.city?.trim() || null, division_ids: divisionIds, region_ids: regionIds, region_id: regionId });
+        else await updateBranch(id, { name: payload.name.trim(), code: payload.code?.trim() || null, address: payload.address?.trim() || null, city: payload.city?.trim() || null, division_ids: divisionIds, region_ids: regionIds, region_id: regionId, is_active: payload.is_active ? 1 : 0 });
       }
       closeMasterForm();
       await onRefresh();
@@ -359,6 +451,19 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
     }
   };
 
+  // Aktif/nonaktif jabatan: record tetap ada di database, hanya disembunyikan
+  // dari officer & observer. Superadmin tetap melihat semua (dan bisa toggle).
+  const togglePosActive = async (p) => {
+    setPosError('');
+    try {
+      await updatePosition(p.id, { active: nextPositionActive(p) });
+      const r = await listPositions();
+      setPositions(r.positions || []);
+    } catch (requestError) {
+      setPosError(requestError.message);
+    }
+  };
+
   const removePosition = async (id) => {
     setPosError('');
     if (!window.confirm('Hapus jabatan ini?')) return;
@@ -371,8 +476,16 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
     }
   };
 
-  // Atasan difilter juga menurut cabang yang dipilih — pilih cabang dulu, baru atasan.
-  const getParentOptions = (type) => parentOptionsFor(positions, type, posForm?.branch_ids || []);
+  // Atasan tidak dibatasi cabang — semua atasan aktif yang cocok tipe ditampilkan.
+  const getParentOptions = (type) => parentOptionsFor(positions, type);
+
+  // Nama cabang atasan, supaya user tahu atasan yang dipilih berasal dari cabang mana.
+  const branchLabelOf = (p) => {
+    const ids = p.branch_ids || [];
+    if (!ids.length) return 'Tanpa Cabang';
+    const names = ids.map((id) => masterData.branches.find((b) => b.id === id)?.name).filter(Boolean);
+    return names.length ? names.join(', ') : 'Tanpa Cabang';
+  };
 
   // ---------- Master list rendering ----------
   const activeItems = {
@@ -571,14 +684,14 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
     } else if (tab === 'branch') {
       const regionNames = branchRegions.map(r => r.name).join(', ');
       const divisionNames = branchDivisions.map(d => d.code ? `${d.code} · ${d.name}` : d.name).join(', ');
-      subtitle = [item.code, item.city, item.address, regionNames || '—', divisionNames || '—'].filter(Boolean).join(' · ');
+      subtitle = [item.code, item.city, item.address, regionNames || '-', divisionNames || '-'].filter(Boolean).join(' · ');
     }
 
     const hasDivisionPrincipals = tab === 'division' && divisionPrincipals.length > 0;
     const hasBranchRelations = tab === 'branch' && (branchDivisions.length > 0 || branchRegions.length > 0);
 
     return (
-      <>
+      <Fragment key={item.id}>
         <li
           key={item.id}
           className={`master-row-item ${hasDivisionPrincipals || hasBranchRelations ? 'clickable' : ''}`}
@@ -612,15 +725,9 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
                 </Icon>
               </span>
             )}
-            <button className="icon-action" onClick={(e) => { e.stopPropagation(); openEditForm(item, tab); }} aria-label={`Edit ${item.name}`} title={`Edit ${item.name}`}>
-              <Icon size={15}><path d="M12 20h9M19.5 14.5L16 11l7-7M21 3a2 2 0 0 1 2 2v9M5 15l4 4 9-9"/></Icon>
-            </button>
-            <button className="icon-action" onClick={(e) => { e.stopPropagation(); toggleActive(item, tab); }} aria-label={`${isActive ? 'Nonaktifkan' : 'Aktifkan'} ${item.name}`} title={`${isActive ? 'Nonaktifkan' : 'Aktifkan'} ${item.name}`}>
-              <Icon size={15}><path d="M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10z"/><path d="m15 9-6 6M9 9l6 6"/></Icon>
-            </button>
-            <button className="icon-action danger" onClick={(e) => { e.stopPropagation(); deleteMasterItem(item, tab); }} aria-label={`Hapus ${item.name}`} title={`Hapus ${item.name}`}>
-              <Icon size={15}><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></Icon>
-            </button>
+            <button className="text-action" onClick={(e) => { e.stopPropagation(); openEditForm(item, tab); }}>Edit</button>
+            <button className="text-action" onClick={(e) => { e.stopPropagation(); toggleActive(item, tab); }}>{isActive ? 'Nonaktifkan' : 'Aktifkan'}</button>
+            <button className="text-action danger" onClick={(e) => { e.stopPropagation(); deleteMasterItem(item, tab); }}>Hapus</button>
           </div>
         </li>
         {tab === 'division' && isDivisionExpanded && divisionPrincipals.length > 0 && (
@@ -704,7 +811,7 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
             </div>
           </li>
         )}
-      </>
+      </Fragment>
     );
   };
 
@@ -865,7 +972,6 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
                     };
                     const branchObj = branchPositions[0]?.branch;
                     const regionName = branchPositions[0]?.region || '';
-                    const branchAbbrev = branchObj ? branchObj.name.split(/\s+/).map(w => w[0]).join('').toUpperCase().slice(0,5) : '';
                     const regionSpan = regionName ? <span className="text-[10px] text-ink-500 ml-2">{regionName}</span> : null;
                     const goToCabang = () => {
                       setTab('branch');
@@ -878,25 +984,22 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
                         <div className="flex items-center justify-between">
                           <button type="button" className="pos-branch-head" onClick={toggleBranch} aria-expanded={!collapsed}>
                             <span className="pos-branch-chevron"><Icon size={16}><path d="M9 18l6-6-6-6" /></Icon></span>
-                            <span className="pos-branch-name">{branchName} <span className="text-[10px] text-ink-400 ml-2">({branchAbbrev})</span>{regionSpan}</span>
+                            <span className="pos-branch-name">{branchName}{regionSpan}</span>
                           </button>
                           <span className="pos-branch-count">{branchPositions.length} jabatan</span>
                         </div>
                         {!collapsed && (
                           <div className="pos-branch-body">
                             {branchPositions.map(({ p, branch, region }) => {
-                              const parent = positions.find((x) => x.id === p.parent_position_id);
-                              const displayName = p.name + (p.isBM ? ' (BM)' : '');
                               return (
-                                <div className="admin-row" key={p.id}>
-                                  <span className={`text-[10px] font-bold uppercase px-1.5 py-0.5 rounded ${p.position_type === 'BM' ? 'bg-blue-100 text-blue-700' : p.position_type === 'SPV' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}`}>{p.position_type}</span>
-                                  <div className="min-w-0 flex-1">
-                                    <strong>{p.sales_code ? `${p.sales_code} ${displayName}` : displayName}</strong>
-                                    <p className="text-[11px] text-ink-400">{p.join_date ? `Masuk: ${new Date(p.join_date).toLocaleDateString('id-ID')}` : '–'}{parent ? ` · ← ${parent.name}` : ''}</p>
-                                  </div>
-                                  <button className="icon-button" type="button" aria-label={`Edit ${p.name}`} onClick={() => openPosForm(p)}><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>
-                                  <button className="icon-button" type="button" aria-label={`Hapus ${p.name}`} onClick={() => removePosition(p.id)}><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18M8 6V4h8v2M19 6l-1-14H6L5 6"/></svg></button>
-                                </div>
+                                <PositionRow
+                                  key={p.id}
+                                  p={p}
+                                  positions={positions}
+                                  onEdit={() => openPosForm(p)}
+                                  onToggle={() => togglePosActive(p)}
+                                  onDelete={() => removePosition(p.id)}
+                                />
                               );
                             })}
                           </div>
@@ -916,7 +1019,7 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
                 <h3>{posForm._isNew ? 'Tambah Jabatan' : 'Edit Jabatan'}</h3>
                 <button className="icon-button" onClick={closePosForm} aria-label="Tutup"><Icon size={18}><path d="M18 6L6 18M6 6l12 12"/></Icon></button>
               </div>
-              <form onSubmit={savePosForm} className="space-y-3 p-4">
+              <form onSubmit={savePosForm} className="form-grid p-4">
                 <div>
                   <label className="text-[13px] font-semibold">Jabatan *</label>
                   <select className="input w-full mt-1" value={posForm.position_type} onChange={(e) => setPosForm({ ...posForm, position_type: e.target.value, parent_position_id: '' })} required>
@@ -930,43 +1033,39 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
                   <input className="input w-full mt-1" value={posForm.name} onChange={(e) => setPosForm({ ...posForm, name: e.target.value })} required placeholder="Nama lengkap" />
                 </div>
                 <div>
-                  <label className="text-[13px] font-semibold">Tanggal Masuk *</label>
-                  <input className="input w-full mt-1" type="date" value={posForm.join_date} onChange={(e) => setPosForm({ ...posForm, join_date: e.target.value })} required />
+                  <label className="text-[13px] font-semibold">Tanggal Masuk (opsional)</label>
+                  <input className="input w-full mt-1" type="date" value={posForm.join_date} onChange={(e) => setPosForm({ ...posForm, join_date: e.target.value })} />
                 </div>
                 <div>
                   <label className="text-[13px] font-semibold">Kode Sales</label>
                   <input className="input w-full mt-1" value={posForm.sales_code || ''} onChange={(e) => setPosForm({ ...posForm, sales_code: e.target.value })} placeholder="Contoh: 11111" />
                 </div>
-                {/* Cabang dipilih dulu — pilihan atasan di bawah hanya yang link ke cabang ini. */}
-                <div>
+                {/* Cabang opsional — atasan tidak dibatasi oleh cabang yang dipilih. */}
+                <div className="col-span-2">
                   <PickerChips
                     label="Cabang / Distributor"
-                    hint="(pilih dulu)"
+                    hint="(opsional)"
                     variant="inline"
                     searchPlaceholder="Cari cabang... (mis. Banjarmasin, Kapuas)"
                     items={branchItems}
                     selected={posForm.branch_ids}
-                    onChange={(ids) => setPosForm({ ...posForm, branch_ids: ids, parent_position_id: keepValidParent(positions, ids, posForm.parent_position_id) })}
+                    onChange={(ids) => setPosForm({ ...posForm, branch_ids: ids })}
                   />
                 </div>
                 {posForm.position_type !== 'BM' && (
                   <div>
-                    <label className="text-[13px] font-semibold">{posForm.position_type === 'SPV' ? 'Atasan BM' : 'Atasan SPV'} *</label>
-                    <select className="input w-full mt-1" value={posForm.parent_position_id} onChange={(e) => setPosForm({ ...posForm, parent_position_id: e.target.value })} required>
-                      <option value="">
-                        {!posForm.branch_ids.length
-                          ? 'Pilih cabang dulu'
-                          : `Tidak ada ${posForm.position_type === 'SPV' ? 'BM' : 'SPV'} di cabang ini`}
-                      </option>
+                    <label className="text-[13px] font-semibold">{posForm.position_type === 'SPV' ? 'Atasan BM' : 'Atasan SPV'} (opsional)</label>
+                    <select className="input w-full mt-1" value={posForm.parent_position_id} onChange={(e) => setPosForm({ ...posForm, parent_position_id: e.target.value })}>
+                      <option value="">Tanpa atasan</option>
                       {getParentOptions(posForm.position_type).map((p) => (
-                        <option key={p.id} value={p.id}>{p.name} ({p.position_type})</option>
+                        <option key={p.id} value={p.id}>{p.name} ({p.position_type}) · {branchLabelOf(p)}</option>
                       ))}
                     </select>
                   </div>
                 )}
                 {/* Kriteria multi-select for position */}
-                <div>
-                  <label className="text-[13px] font-semibold">Kriteria Dokumen *</label>
+                <div className="col-span-2">
+                  <label className="text-[13px] font-semibold">Kriteria Dokumen</label>
                   <div className="flex gap-1.5 mt-1 mb-2">
                     <Button type="button" className="button secondary text-[11px] px-2 py-1" onClick={() => setPosForm({ ...posForm, criteria_ids: criteria.map((c) => c.id) })}>Semua</Button>
                     <Button type="button" className="button secondary text-[11px] px-2 py-1" onClick={() => setPosForm({ ...posForm, criteria_ids: [] })}>Kosongkan</Button>
@@ -983,8 +1082,8 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
                     })}
                   </div>
                 </div>
-                {posError && <p className="form-error" role="alert">{posError}</p>}
-                <div className="flex justify-end gap-2 pt-2">
+                {posError && <p className="form-error col-span-2" role="alert">{posError}</p>}
+                <div className="flex justify-end gap-2 pt-2 col-span-2">
                   <Button type="button" className="button" onClick={closePosForm}>Batal</Button>
                   <Button type="submit" className="button primary" disabled={posBusy}>{posBusy ? 'Menyimpan...' : 'Simpan'}</Button>
                 </div>
@@ -997,6 +1096,19 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
   );
 
   // ---------- Kriteria section ----------
+  const renderAccessSection = () => (
+    <div className="space-y-3">
+      {pageAccessError && pageAccessData && <p className="form-error" role="alert">{pageAccessError}</p>}
+      <PageAccessMatrix
+        data={pageAccessData}
+        onToggle={togglePageAccess}
+        savingKey={pageAccessSaving}
+        error={pageAccessData ? '' : pageAccessError}
+        onRetry={loadPageAccess}
+      />
+    </div>
+  );
+
   const renderCriteriaSection = () => (
     <section className="content-card info-card">
       <div className="section-heading">
@@ -1021,18 +1133,24 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
     <>
       {isMasterTab && !masterForm && userError && <p className="form-error" role="alert">{userError}</p>}
 
+      <div className="flex justify-end gap-2 mb-3">
+        <Button variant="outline" onClick={handleDownloadTemplate}>Unduh Template</Button>
+        <Button onClick={() => importFileRef.current?.click()} disabled={importBusy}>{importBusy ? 'Mengimpor...' : 'Import Excel'}</Button>
+        <input ref={importFileRef} type="file" accept=".xlsx" className="hidden" onChange={handleImportFile} aria-label="Pilih file Excel untuk import data master" />
+      </div>
+
       <section className="content-card info-card">
         <div className="section-heading">
           <div>
-            <h2>{config ? config.title : tab === 'users' ? 'Akun' : tab === 'positions' ? 'Jabatan User' : 'Kriteria Dokumen'}</h2>
-            <p>{config ? config.desc : tab === 'users' ? 'Buat akun officer atau observer dengan akses cabang.' : tab === 'positions' ? 'Kelola jabatan BM, SPV, dan SALES.' : 'Label tersimpan sebagai snapshot saat Draft dibuat.'}</p>
+            <h2>{config ? config.title : tab === 'users' ? 'Akun' : tab === 'positions' ? 'Jabatan User' : tab === 'access' ? 'Akses Halaman' : 'Kriteria Dokumen'}</h2>
+            <p>{config ? config.desc : tab === 'users' ? 'Buat akun officer atau observer dengan akses cabang.' : tab === 'positions' ? 'Kelola jabatan BM, SPV, dan SALES.' : tab === 'access' ? 'Atur halaman yang boleh dibuka tiap role. Data Master tetap khusus superadmin.' : 'Label tersimpan sebagai snapshot saat Draft dibuat.'}</p>
           </div>
         </div>
         {isMasterTab && (
           <Tabs value={tab} onValueChange={(v) => { setTab(v); closeMasterForm(); }}>
             <TabsList className="master-tabs" aria-label="Sub-tab data master">
               {masterTabs.map((t) => (
-                <TabsTrigger key={t.key} value={t.key} className={tab === t.key ? 'active' : ''}>{t.icon} {t.label}</TabsTrigger>
+                <TabsTrigger key={t.key} value={t.key} className={tab === t.key ? 'active' : ''}>{t.icon} {t.label} <span className="console-count">{tabCount(t.key)}</span></TabsTrigger>
               ))}
             </TabsList>
           </Tabs>
@@ -1042,13 +1160,13 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
           <Tabs value={tab} onValueChange={(v) => { setTab(v); closeMasterForm(); }}>
             <TabsList className="master-tabs" aria-label="Sub-tab data master">
               {masterTabs.map((t) => (
-                <TabsTrigger key={t.key} value={t.key} className={tab === t.key ? 'active' : ''}>{t.icon} {t.label}</TabsTrigger>
+                <TabsTrigger key={t.key} value={t.key} className={tab === t.key ? 'active' : ''}>{t.icon} {t.label} <span className="console-count">{tabCount(t.key)}</span></TabsTrigger>
               ))}
             </TabsList>
           </Tabs>
         )}
 
-        {tab === 'users' ? renderUserSection() : tab === 'positions' ? renderPositionsSection() : tab === 'criteria' ? renderCriteriaSection() : (
+        {tab === 'users' ? renderUserSection() : tab === 'positions' ? renderPositionsSection() : tab === 'access' ? renderAccessSection() : tab === 'criteria' ? renderCriteriaSection() : (
           <div className="space-y-3">
             <div className="flex flex-wrap items-center gap-2">
               <input type="text" className="input flex-1 min-w-[200px]" placeholder="Cari nama, kode, alamat…" value={masterSearch} onChange={(e) => { setMasterSearch(e.target.value); setMasterPage(1); }} />
@@ -1071,30 +1189,17 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
               )}
             </ul>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-ink-500">
-              <span>Halaman {masterPage} dari {totalPages} · Total {filteredItems.length} data</span>
-              <div className="flex flex-wrap items-center gap-2">
-                <select className="input w-auto" value={masterLimit} onChange={(e) => { setMasterLimit(Number(e.target.value)); setMasterPage(1); }}>
-                  <option value={10}>10 per halaman</option>
-                  <option value={25}>25 per halaman</option>
-                  <option value={50}>50 per halaman</option>
-                </select>
-                <Button className="button pager-btn" disabled={masterPage <= 1} onClick={() => setMasterPage((p) => Math.max(1, p - 1))}>Sebelumnya</Button>
-                <Button className="button pager-btn" disabled={masterPage >= totalPages} onClick={() => setMasterPage((p) => Math.min(totalPages, p + 1))}>Selanjutnya</Button>
-              </div>
-            </div>
-
             {masterForm && masterForm._tab === tab && (
               <div className="modal-overlay" onClick={closeMasterForm}>
-                <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+                <div className="modal-content modal-wide" onClick={(e) => e.stopPropagation()}>
                   <div className="modal-header">
                     <h3>{masterForm._isNew ? `Tambah ${config.title}` : `Edit ${config.title}`}</h3>
                     <button className="icon-button" onClick={closeMasterForm} aria-label="Tutup"><Icon size={18}><path d="M18 6L6 18M6 6l12 12"/></Icon></button>
                   </div>
-                  <form onSubmit={saveMasterForm} className="space-y-3 p-4">
+                  <form onSubmit={saveMasterForm} className="form-grid p-4">
                     {config.fields(masterForm)}
-                    {userError && <p className="form-error" role="alert">{userError}</p>}
-                    <div className="flex justify-end gap-2 pt-2">
+                    {userError && <p className="form-error col-span-2" role="alert">{userError}</p>}
+                    <div className="flex justify-end gap-2 pt-2 col-span-2">
                       <Button type="button" className="button" onClick={closeMasterForm}>Batal</Button>
                       <Button type="submit" className="button primary" disabled={masterBusy}>{masterBusy ? 'Menyimpan...' : 'Simpan'}</Button>
                     </div>
@@ -1102,6 +1207,43 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
                 </div>
               </div>
             )}
+          </div>
+        )}
+
+        {importReport && (
+          <div className="modal-overlay" onClick={() => setImportReport(null)}>
+            <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+              <div className="modal-header">
+                <h3>Hasil Import Excel</h3>
+                <button className="icon-button" onClick={() => setImportReport(null)} aria-label="Tutup"><Icon size={18}><path d="M18 6L6 18M6 6l12 12" /></Icon></button>
+              </div>
+              <div className="p-4 space-y-3 max-h-[60vh] overflow-y-auto">
+                {importReport.error ? (
+                  <p className="form-error" role="alert">{importReport.error}</p>
+                ) : (
+                  <>
+                    <p className="text-[13px]">
+                      Berhasil dibuat: <strong>{importReport.totals?.created ?? 0}</strong>
+                      {' '}· Dilewati (sudah ada): <strong>{importReport.totals?.skipped ?? 0}</strong>
+                      {' '}· Error: <strong>{importReport.totals?.errors ?? 0}</strong>
+                    </p>
+                    {Object.entries(importReport.sheets || {}).map(([sheet, s]) => (
+                      <div key={sheet}>
+                        <p className="text-[12.5px] font-semibold">{sheet}: dibuat {s.created}, dilewati {s.skipped}{s.errors?.length ? `, error ${s.errors.length}` : ''}</p>
+                        {s.errors?.length > 0 && (
+                          <ul className="text-[12px] text-red-600 list-disc pl-5">
+                            {s.errors.map((er, i) => <li key={i}>Baris {er.row}: {er.message}</li>)}
+                          </ul>
+                        )}
+                      </div>
+                    ))}
+                  </>
+                )}
+                <div className="flex justify-end pt-2">
+                  <Button onClick={() => setImportReport(null)}>Tutup</Button>
+                </div>
+              </div>
+            </div>
           </div>
         )}
       </section>
