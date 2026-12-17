@@ -1,0 +1,130 @@
+import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
+import fs from 'node:fs';
+import path from 'node:path';
+import mysql from 'mysql2/promise';
+
+// Test memakai database MariaDB terpisah (insetive_test) agar data dev tidak tersentuh.
+const TEST_DB = 'insetive_test';
+const BASE = { host: '127.0.0.1', port: 3312, user: 'insetive', password: 'insetive_2026' };
+
+let app: any;
+let pool: any;
+let cookies = '';
+let csrf = '';
+
+const call = (pathname: string, init?: RequestInit) => app.handle(new Request(`http://localhost:3012${pathname}`, init));
+const authed = (pathname: string, init: RequestInit = {}) => call(pathname, {
+  ...init,
+  headers: { ...(init.headers || {}), cookie: cookies },
+});
+
+beforeAll(async () => {
+  const root = await mysql.createConnection(BASE);
+  await root.query(`DROP DATABASE IF EXISTS \`${TEST_DB}\``);
+  await root.query(`CREATE DATABASE \`${TEST_DB}\``);
+  await root.end();
+
+  process.env.DATABASE_URL = `mysql://insetive:insetive_2026@127.0.0.1:3312/${TEST_DB}`;
+  process.env.NODE_ENV = 'test';
+  process.env.SUPERADMIN_USERNAME = 'admin';
+  process.env.SUPERADMIN_PASSWORD = 'test-password';
+
+  const setup = await mysql.createConnection({ ...BASE, database: TEST_DB });
+  await setup.query('SET FOREIGN_KEY_CHECKS = 0');
+  const migration = fs.readFileSync(path.join(import.meta.dir, '..', 'drizzle', '0000_init.sql'), 'utf8');
+  for (const statement of migration.split('--> statement-breakpoint').map((s) => s.trim()).filter(Boolean)) {
+    await setup.query(statement);
+  }
+  await setup.query('SET FOREIGN_KEY_CHECKS = 1');
+  await setup.end();
+
+  // Import setelah DATABASE_URL diset: pool Drizzle dibuat saat modul dimuat.
+  const { buildApp } = await import('./index.ts');
+  const { seedDatabase } = await import('./db.ts');
+  const { pool: dbPool } = await import('./database.ts');
+  pool = dbPool;
+  await seedDatabase();
+  app = buildApp();
+
+  const res = await call('/api/auth/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ username: 'admin', password: 'test-password' }),
+  });
+  expect(res.status).toBe(200);
+  cookies = res.headers.getSetCookie().map((c: string) => c.split(';')[0]).join('; ');
+  csrf = /csrf_token=([^;]+)/.exec(cookies)?.[1] || '';
+});
+
+afterAll(async () => {
+  if (pool) await pool.end();
+  const root = await mysql.createConnection(BASE);
+  await root.query(`DROP DATABASE IF EXISTS \`${TEST_DB}\``);
+  await root.end();
+});
+
+describe('server Bun + Elysia + MariaDB', () => {
+  it('health check', async () => {
+    const res = await call('/api/health');
+    expect(res.status).toBe(200);
+    const body = await res.json() as any;
+    expect(body.status).toBe('ok');
+    expect(body.database).toBe('mariadb');
+    expect(String(body.runtime)).toContain('bun');
+  });
+
+  it('seed mengisi default role_page_access dan idempoten', async () => {
+    const { sql } = await import('drizzle-orm');
+    const { all, run, seedDatabase } = await import('./db.ts');
+    const rows = await all<{ role: string; page_key: string; allowed: number }>(
+      sql`SELECT role, page_key, allowed FROM role_page_access ORDER BY role, page_key`);
+    const allowed = (role: string) => rows.filter((r) => r.role === role && Number(r.allowed) === 1).map((r) => r.page_key).sort();
+    expect(allowed('superadmin')).toEqual(['dashboard', 'documents_bm', 'documents_sales', 'documents_spv', 'insetif', 'master']);
+    expect(allowed('officer')).toEqual(['dashboard', 'documents_bm', 'documents_sales', 'documents_spv', 'insetif']);
+    expect(allowed('observer')).toEqual(['dashboard', 'insetif']);
+    await run(sql`UPDATE role_page_access SET allowed = 0 WHERE role = 'observer' AND page_key = 'insetif'`);
+    await seedDatabase();
+    const [row] = await all<{ allowed: number }>(sql`SELECT allowed FROM role_page_access WHERE role = 'observer' AND page_key = 'insetif'`);
+    expect(Number(row.allowed)).toBe(0);
+    await run(sql`UPDATE role_page_access SET allowed = 1 WHERE role = 'observer' AND page_key = 'insetif'`);
+  });
+
+  it('menolak akses tanpa sesi', async () => {
+    const res = await call('/api/documents');
+    expect(res.status).toBe(401);
+  });
+
+  it('sesi valid bisa membaca daftar dokumen', async () => {
+    const res = await authed('/api/documents');
+    expect(res.status).toBe(200);
+    const body = await res.json() as any;
+    expect(Array.isArray(body.documents)).toBe(true);
+  });
+
+  it('menolak tulis tanpa CSRF', async () => {
+    const res = await authed('/api/master-data/divisions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'TANPA CSRF' }),
+    });
+    expect(res.status).toBe(403);
+    const body = await res.json() as any;
+    expect(body.error.code).toBe('CSRF_INVALID');
+  });
+
+  it('menerima tulis dengan CSRF', async () => {
+    const res = await authed('/api/master-data/divisions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-csrf-token': csrf },
+      body: JSON.stringify({ name: 'DIVISI UJI' }),
+    });
+    expect(res.status).toBe(201);
+    const body = await res.json() as any;
+    expect(body.division.name).toBe('DIVISI UJI');
+  });
+
+  it('rute AGLiS sudah tidak ada', async () => {
+    const res = await authed('/api/aglis/criteria-filtered');
+    expect(res.status).toBe(404);
+  });
+});
