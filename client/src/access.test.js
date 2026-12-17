@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { canOpenPage, firstOpenPage, canManageAdmin } from './access';
+import { canOpenPage, firstOpenPage, firstDocumentPage, canManageAdmin } from './access';
 
 describe('canOpenPage', () => {
   it('superadmin selalu boleh', () => {
@@ -25,6 +25,16 @@ describe('firstOpenPage', () => {
   });
   it('null bila tidak ada akses', () => {
     expect(firstOpenPage({ role: 'observer', page_access: {} })).toBe(null);
+  });
+});
+
+describe('firstDocumentPage', () => {
+  it('memilih halaman dokumen pertama yang diizinkan', () => {
+    const u = { role: 'officer', page_access: { documents_sales: false, documents_spv: true, documents_bm: true } };
+    expect(firstDocumentPage(u)?.path).toBe('/documents/spv');
+  });
+  it('null bila tidak ada halaman dokumen', () => {
+    expect(firstDocumentPage({ role: 'observer', page_access: { dashboard: true } })).toBe(null);
   });
 });
 

@@ -18,6 +18,11 @@ export function firstOpenPage(user) {
   return PAGE_ORDER.find((p) => canOpenPage(user, p.key)) || null;
 }
 
+// Halaman dokumen pertama yang diizinkan, dipakai redirect /documents.
+export function firstDocumentPage(user) {
+  return PAGE_ORDER.find((p) => p.path.startsWith('/documents/') && canOpenPage(user, p.key)) || null;
+}
+
 export function canManageAdmin(user) {
   return user?.role === 'superadmin';
 }

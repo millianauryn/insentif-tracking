@@ -49,7 +49,9 @@ export function documentsRoutes() {
         throw forbidden('AUTH_FORBIDDEN', 'Read-only role cannot create documents');
       }
       const input = (body || {}) as any;
-      await requirePage(user, docKindPage(input.doc_kind || 'sales'));
+      // Guard memakai jenis yang benar-benar disimpan (sales/spv), bukan body:
+      // doc_kind lain tetap tersimpan sebagai sales.
+      await requirePage(user, docKindPage(input.doc_kind === 'spv' ? 'spv' : 'sales'));
       if (!isValidPeriod(input.period) || !Number.isInteger(Number(input.format_id))) {
         throw unprocessable('Valid format_id and period required');
       }

@@ -234,4 +234,56 @@ describe('server Bun + Elysia + MariaDB', () => {
     const res = await authed('/api/aglis/criteria-filtered');
     expect(res.status).toBe(404);
   });
+
+  it('export dokumen dijaga halaman', async () => {
+    const { sql } = await import('drizzle-orm');
+    const { run } = await import('./db.ts');
+    const { hashPassword } = await import('./auth.ts');
+    const { clearPageAccessCache } = await import('./middleware.ts');
+    await run(sql`INSERT INTO users (username, password_hash, role, active) VALUES ('exp_test', ${await hashPassword('rahasia123')}, 'officer', 1)`);
+    const u = await loginAs('exp_test', 'rahasia123');
+    const doExport = () => call('/api/documents/export-excel', {
+      method: 'POST',
+      headers: { cookie: u.cookie, 'content-type': 'application/json', 'x-csrf-token': u.csrf },
+      body: JSON.stringify({ ids: [1] }),
+    });
+    expect((await doExport()).status).toBe(404); // guard lolos, dokumennya tidak ada
+    await run(sql`UPDATE role_page_access SET allowed = 0 WHERE role = 'officer' AND page_key IN ('dashboard', 'insetif', 'documents_sales', 'documents_spv', 'documents_bm')`);
+    clearPageAccessCache();
+    expect((await doExport()).status).toBe(403);
+    await run(sql`UPDATE role_page_access SET allowed = 1 WHERE role = 'officer' AND page_key IN ('dashboard', 'insetif', 'documents_sales', 'documents_spv', 'documents_bm')`);
+    clearPageAccessCache();
+  });
+
+  it('jenis dokumen yang disimpan menentukan guard, bukan body', async () => {
+    const { sql } = await import('drizzle-orm');
+    const { run } = await import('./db.ts');
+    const { hashPassword } = await import('./auth.ts');
+    const { clearPageAccessCache } = await import('./middleware.ts');
+    await run(sql`INSERT INTO users (username, password_hash, role, active) VALUES ('kind_test', ${await hashPassword('rahasia123')}, 'officer', 1)`);
+    const u = await loginAs('kind_test', 'rahasia123');
+    await run(sql`UPDATE role_page_access SET allowed = 0 WHERE role = 'officer' AND page_key = 'documents_sales'`);
+    await run(sql`UPDATE role_page_access SET allowed = 1 WHERE role = 'officer' AND page_key = 'documents_bm'`);
+    clearPageAccessCache();
+    const res = await call('/api/documents', {
+      method: 'POST',
+      headers: { cookie: u.cookie, 'content-type': 'application/json', 'x-csrf-token': u.csrf },
+      body: JSON.stringify({ doc_kind: 'bm', period: '2026-01', salesman: 'NOBODY' }),
+    });
+    expect(res.status).toBe(403); // body bilang bm, tapi yang tersimpan sales
+    await run(sql`UPDATE role_page_access SET allowed = 1 WHERE role = 'officer' AND page_key IN ('documents_sales', 'documents_bm')`);
+    clearPageAccessCache();
+  });
+
+  it('dev-login menyertakan page_access', async () => {
+    const res = await call('/api/auth/dev-login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ user: 'direksi' }),
+    });
+    expect(res.status).toBe(200);
+    const body = await res.json() as any;
+    expect(body.user.page_access.insetif).toBe(true);
+    expect(body.user.page_access.documents_sales).toBe(false);
+  });
 });

@@ -6,7 +6,7 @@ import Layout from './components/Layout';
 import Login from './pages/Login';
 import { listUsers, listCriteria, listDocumentFormats, listDocuments, listMasterData, listPositions, errMsg, createDocument, updateDocument, deleteDocument, getDocument } from './api';
 import { toApiPeriod, fromApiPeriod, currentPeriodLabel } from './lib/period';
-import { canManageAdmin, firstOpenPage } from './access';
+import { canManageAdmin, firstDocumentPage, firstOpenPage } from './access';
 import NoAccess from './components/NoAccess';
 import { useDocumentState, defaultCriteriaRows } from './hooks/useDocumentState';
 import { useMasterDataState } from './hooks/useMasterDataState';
@@ -330,7 +330,9 @@ function App() {
         </Layout>
       ) : <Navigate to="/login" replace={true} />}
       />
-      <Route path="/documents" element={<Navigate to="/documents/sales" replace />} />
+      <Route path="/documents" element={user ? (
+        <Navigate to={firstDocumentPage(user)?.path || firstOpenPage(user)?.path || '/no-access'} replace />
+      ) : <Navigate to="/login" replace={true} />} />
       <Route
         path="/documents/sales"
         element={user ? (
