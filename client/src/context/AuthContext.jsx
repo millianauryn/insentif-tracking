@@ -24,7 +24,7 @@ export function AuthProvider({ children }) {
   }
 
   async function devLogin(name) {
-    const res = await api.post(`/auth/dev-login?user=${name}`);
+    const res = await api.post('/auth/dev-login', { user: name });
     setUser(res.user);
     return res.user;
   }
@@ -38,8 +38,18 @@ export function AuthProvider({ children }) {
     setUser(null);
   }
 
+  // Dipakai Layout tiap pindah halaman: perubahan hak akses langsung terlihat.
+  async function refreshUser() {
+    try {
+      const res = await api.get('/auth/me');
+      setUser(res.user);
+    } catch {
+      // sesi habis: biarkan route guard yang mengarahkan ke login
+    }
+  }
+
   return (
-    <AuthContext.Provider value={{ user, loading, login, devLogin, logout }}>
+    <AuthContext.Provider value={{ user, loading, login, devLogin, logout, refreshUser }}>
       {children}
     </AuthContext.Provider>
   );

@@ -14,29 +14,25 @@ import {
   Menu,
   X,
   Clock,
-  RefreshCw,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { canOpenPage } from '../access';
 import Avatar from './Avatar';
+import UserMenu from './UserMenu';
 import pbgLogo from '../assets/logo-pbg.png';
 import { changePassword, errMsg } from '../api';
 
-// Hanya tampilkan halaman Sinkron AGLiS di localhost (development), bukan di Tailscale/production
-function isLocalhost() {
-  if (typeof window === 'undefined') return true;
-  const host = window.location.hostname;
-  return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
-}
-
 const NAV = [
-  { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, end: true },
-  { to: '/insetif', label: 'Analisa Dokumen', icon: FileText, end: true },
+  { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, end: true, page: 'dashboard' },
+  { to: '/insetif', label: 'Analisa Dokumen', icon: FileText, end: true, page: 'insetif' },
 ];
 
 const DOC_CHILDREN = [
-  { to: '/documents/sales', label: 'Sales', icon: FileText },
-  { to: '/documents/spv', label: 'SPV', icon: ClipboardList },
-  { to: '/documents/bm', label: 'BM', icon: Crown },
+  { to: '/documents/sales', label: 'Sales', icon: FileText, page: 'documents_sales' },
+  { to: '/documents/spv', label: 'SPV', icon: ClipboardList, page: 'documents_spv' },
+  { to: '/documents/bm', label: 'BM', icon: Crown, page: 'documents_bm' },
 ];
 
 // Sidebar + top bar share the canvas ground so the white panels carry the structure.
@@ -57,17 +53,18 @@ function LiveClock() {
 
   return (
     <span
-      className="hidden sm:inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-[#e8efec] px-3 py-1 text-[12.5px] font-semibold tabular-nums text-ink-500"
+      className="hidden items-center gap-1.5 whitespace-nowrap text-[11.5px] text-ink-400 sm:inline-flex"
       aria-label={`Waktu sekarang ${tanggal} ${jam}`}
     >
-      <Clock size={13} style={{ flexShrink: 0, color: '#7e8c85' }} />
-      <span className="hidden md:inline">{tanggal} · </span>
-      <span className="font-bold text-ink-900">{jam}</span>
+      <Clock size={12} className="shrink-0" aria-hidden="true" />
+      <span className="hidden md:inline">{tanggal}</span>
+      <span className="hidden text-ink-300 md:inline" aria-hidden="true">·</span>
+      <span className="font-mono text-[12px] font-semibold tabular-nums text-ink-600">{jam}</span>
     </span>
   );
 }
 
-function SideNav({ onNavigate, collapsed = false, onToggle }) {
+function SideNav({ onNavigate, collapsed = false, onChangePassword }) {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
@@ -75,6 +72,7 @@ function SideNav({ onNavigate, collapsed = false, onToggle }) {
   const itemClass = (active) => `nav-item ${active ? 'nav-item-active' : ''}${collapsed ? ' justify-center !px-2' : ''}`;
 
   const docActive = location.pathname.startsWith('/documents');
+  const docChildren = DOC_CHILDREN.filter((c) => canOpenPage(user, c.page));
   const [docOpen, setDocOpen] = useState(false);
   const docExpanded = docActive || docOpen;
 
@@ -90,40 +88,14 @@ function SideNav({ onNavigate, collapsed = false, onToggle }) {
         </div>
         )}
       </div>
-      {onToggle && collapsed && (
-        <div className="mt-2 flex justify-center px-2">
-          <Button
-            aria-label="Perbesar menu"
-            title="Perbesar menu"
-            size="icon"
-            variant="ghost"
-            onClick={onToggle}
-            className="h-7 w-7 text-ink-500 hover:bg-black/5 shrink-0"
-          >
-            <ChevronDown size={16} style={{ transform: 'rotate(-90deg)', transition: 'transform 0.2s' }} />
-          </Button>
-        </div>
-      )}
 
       <nav className="mt-7 flex flex-col gap-1">
         {!collapsed && (
           <div className="flex items-center justify-between gap-2 px-3 pb-2">
             <p className="text-[11px] font-bold text-ink-400">Menu utama</p>
-            {onToggle && (
-              <Button
-                aria-label="Ciutkan menu"
-                title="Ciutkan menu"
-                size="icon"
-                variant="ghost"
-                onClick={onToggle}
-                className="h-7 w-7 text-ink-500 hover:bg-black/5 shrink-0"
-              >
-                <ChevronDown size={16} style={{ transform: 'rotate(90deg)', transition: 'transform 0.2s' }} />
-              </Button>
-            )}
           </div>
         )}
-        {NAV.filter((item) => !item.roles || item.roles.includes(user?.role)).map((item) => {
+        {NAV.filter((item) => canOpenPage(user, item.page)).map((item) => {
           const Icon = item.icon;
           const active = item.end ? location.pathname === item.to : location.pathname.startsWith(item.to);
           return (
@@ -135,11 +107,12 @@ function SideNav({ onNavigate, collapsed = false, onToggle }) {
         })}
 
         {/* Dokumen: tree-level parent with Sales / SPV / BM children */}
+        {docChildren.length > 0 && (
         <div>
           <button
             type="button"
             className={`nav-item w-full ${docActive ? 'nav-item-active' : ''}${collapsed ? ' justify-center !px-2' : ''}`}
-            onClick={() => (collapsed ? navigate('/documents/sales') : setDocOpen((o) => !o))}
+            onClick={() => (collapsed ? navigate(docChildren[0].to) : setDocOpen((o) => !o))}
             aria-expanded={collapsed ? undefined : docExpanded}
             title={collapsed ? 'Inputan Dokumen' : undefined}
           >
@@ -155,7 +128,7 @@ function SideNav({ onNavigate, collapsed = false, onToggle }) {
           </button>
           {!collapsed && docExpanded && (
             <div className="ml-4 mt-1 flex flex-col gap-0.5 border-l border-l-[#dbe6e1] pl-3">
-              {DOC_CHILDREN.map((child) => {
+              {docChildren.map((child) => {
                 const ChildIcon = child.icon;
                 return (
                   <NavLink
@@ -176,19 +149,9 @@ function SideNav({ onNavigate, collapsed = false, onToggle }) {
             </div>
           )}
         </div>
+        )}
 
-        {isSuper && isLocalhost() && (() => {
-          const Icon = RefreshCw;
-          const active = location.pathname === '/master/aglis';
-          return (
-            <NavLink to="/master/aglis" className={itemClass(active)} onClick={onNavigate} title={collapsed ? 'Sinkron AGLiS' : undefined}>
-              <Icon size={17} color={active ? '#0c5848' : '#6c7a73'} />
-              {!collapsed && <span className="flex-1">Sinkron AGLiS</span>}
-            </NavLink>
-          );
-        })()}
-
-        {isSuper && (
+        {isSuper && canOpenPage(user, 'master') && (
           <NavLink to="/master" className={itemClass(location.pathname.startsWith('/master'))} onClick={onNavigate} title={collapsed ? 'Data Master' : undefined}>
             <Database size={17} color={location.pathname.startsWith('/master') ? '#0c5848' : '#6c7a73'} />
             {!collapsed && <span className="flex-1">Data Master</span>}
@@ -205,6 +168,21 @@ function SideNav({ onNavigate, collapsed = false, onToggle }) {
               <p className="truncate text-[13px] font-bold text-ink-900">{user?.name || user?.username}</p>
               <p className="truncate text-[11.5px] text-ink-500">{user?.role}</p>
             </div>
+            )}
+            {/* Superadmin mengubah password user lain lewat Data Master
+                (/api/auth/change-password/:id), jadi tombol self-service
+                disembunyikan untuk role superadmin. */}
+            {!isSuper && (
+              <Button
+                aria-label="Ganti password saya"
+                title="Ganti password saya"
+                size="icon"
+                variant="ghost"
+                onClick={onChangePassword}
+                className="text-ink-500 hover:bg-black/5"
+              >
+                <Lock size={16} />
+              </Button>
             )}
             <Button
               aria-label="Keluar"
@@ -224,18 +202,27 @@ function SideNav({ onNavigate, collapsed = false, onToggle }) {
 }
 
 export default function Layout({ title, breadcrumb = [], actions, children }) {
-  const { user, logout } = useAuth();
+  const { user, logout, refreshUser } = useAuth();
+  const isSuper = user?.role === 'superadmin';
   const [open, setOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [changePwdOpen, setChangePwdOpen] = useState(false);
   const [changePwdLoading, setChangePwdLoading] = useState(false);
   const [changePwdCurrent, setChangePwdCurrent] = useState('');
   const [changePwdNew, setChangePwdNew] = useState('');
+  const [changePwdConfirm, setChangePwdConfirm] = useState('');
+  const [showCurrent, setShowCurrent] = useState(false);
+  const [showNew, setShowNew] = useState(false);
+  const [showConfirm, setShowConfirm] = useState(false);
   const [changePwdError, setChangePwdError] = useState('');
   const [changePwdSuccess, setChangePwdSuccess] = useState('');
   const location = useLocation();
 
   useEffect(() => setOpen(false), [location.pathname, location.search]);
+
+  // Segarkan hak akses tiap pindah halaman: perubahan matriks langsung terlihat
+  // tanpa logout. Satu request ringan, hasilnya menggantikan user di context.
+  useEffect(() => { refreshUser?.(); }, [location.pathname]);
 
   useEffect(() => {
     const collapse = () => setCollapsed(true);
@@ -248,16 +235,38 @@ export default function Layout({ title, breadcrumb = [], actions, children }) {
     };
   }, []);
 
+  // Reset form lalu buka modal ganti password (dipakai dari UserMenu di header).
+  const openChangePassword = () => {
+    setChangePwdCurrent('');
+    setChangePwdNew('');
+    setChangePwdConfirm('');
+    setShowCurrent(false);
+    setShowNew(false);
+    setShowConfirm(false);
+    setChangePwdError('');
+    setChangePwdSuccess('');
+    setChangePwdOpen(true);
+  };
+
   const handleChangePassword = async (e) => {
     e.preventDefault();
     setChangePwdLoading(true);
     setChangePwdError('');
     setChangePwdSuccess('');
+    if (changePwdNew !== changePwdConfirm) {
+      setChangePwdError('Password baru dan konfirmasi tidak cocok.');
+      setChangePwdLoading(false);
+      return;
+    }
     try {
       await changePassword(changePwdCurrent, changePwdNew);
       setChangePwdSuccess('Password berhasil diubah. Silakan login ulang.');
       setChangePwdCurrent('');
       setChangePwdNew('');
+      setChangePwdConfirm('');
+      setShowCurrent(false);
+      setShowNew(false);
+      setShowConfirm(false);
       // Auto-close after 2 detik dan logout
       setTimeout(() => {
         setChangePwdOpen(false);
@@ -272,14 +281,39 @@ export default function Layout({ title, breadcrumb = [], actions, children }) {
   };
 
   return (
-    <div className="flex min-h-screen overflow-x-hidden">
+    <div className="relative flex h-screen overflow-hidden">
       <a className="skip-link" href="#main-content">Lewati ke konten</a>
       <aside
-        className="fixed inset-y-0 left-0 z-30 hidden lg:flex flex-col border-r border-border px-3 py-4"
+        className="relative hidden lg:flex flex-col shrink-0 h-full overflow-y-auto border-r border-border px-3 py-4"
         style={{ width: collapsed ? '72px' : '240px', backgroundColor: GROUND, transition: 'width 0.2s' }}
       >
-        <SideNav collapsed={collapsed} onToggle={() => setCollapsed((c) => !c)} />
+        <SideNav
+          collapsed={collapsed}
+          onChangePassword={() => {
+            setChangePwdCurrent('');
+            setChangePwdNew('');
+            setChangePwdConfirm('');
+            setShowCurrent(false);
+            setShowNew(false);
+            setShowConfirm(false);
+            setChangePwdError('');
+            setChangePwdSuccess('');
+            setChangePwdOpen(true);
+          }}
+        />
       </aside>
+
+      {/* Tombol lipat di tepi sidebar: di luar aside supaya tidak terpotong overflow-nya. */}
+      <button
+        type="button"
+        onClick={() => setCollapsed((c) => !c)}
+        aria-label={collapsed ? 'Perbesar menu' : 'Ciutkan menu'}
+        title={collapsed ? 'Perbesar menu' : 'Ciutkan menu'}
+        className="sidebar-edge-btn hidden lg:grid"
+        style={{ left: collapsed ? 72 : 240 }}
+      >
+        <ChevronDown size={16} style={{ transform: `rotate(${collapsed ? '-90deg' : '90deg'})`, transition: 'transform 0.2s' }} />
+      </button>
 
       {open && (
         <div className="fixed inset-0 z-40 lg:hidden">
@@ -294,17 +328,30 @@ export default function Layout({ title, breadcrumb = [], actions, children }) {
             >
               <X size={18} />
             </Button>
-            <SideNav onNavigate={() => setOpen(false)} />
+            <SideNav
+              onNavigate={() => setOpen(false)}
+              onChangePassword={() => {
+                setChangePwdCurrent('');
+                setChangePwdNew('');
+                setChangePwdConfirm('');
+                setShowCurrent(false);
+                setShowNew(false);
+                setShowConfirm(false);
+                setChangePwdError('');
+                setChangePwdSuccess('');
+                setChangePwdOpen(true);
+              }}
+            />
           </aside>
         </div>
       )}
 
-      <div className={`flex min-h-screen flex-1 min-w-0 max-w-full flex-col ml-0 ${collapsed ? 'lg:ml-[72px]' : 'lg:ml-[240px]'}`} style={{ transition: 'margin 0.2s' }}>
+      <div className="flex flex-1 min-h-0 min-w-0 max-w-full flex-col">
         <header
-          className="sticky top-0 z-20 border-b border-border"
+          className="shrink-0 z-20 border-b border-border"
           style={{ backgroundColor: GROUND }}
         >
-          <div className="flex h-16 items-center justify-between gap-3 px-4 lg:px-8">
+          <div className="flex h-14 items-center justify-between gap-3 px-4 lg:px-6">
             <div className="flex min-w-0 items-center gap-2">
               <Button
                 aria-label="Buka menu"
@@ -328,47 +375,21 @@ export default function Layout({ title, breadcrumb = [], actions, children }) {
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-2.5">
-              <Button
-                aria-label="Keluar"
-                title="Keluar"
-                size="icon"
-                variant="ghost"
-                onClick={async () => { await logout(); navigate('/login'); }}
-                className="text-ink-500 hover:bg-black/5 hover:text-[#e11d48] hidden sm:flex"
-              >
-                <LogOut size={16} />
-              </Button>
               <LiveClock />
-              <div className="hidden sm:block text-right leading-tight">
-                <p className="max-w-[160px] truncate text-[12.5px] font-bold text-ink-900">
-                  {user?.name || user?.username}
-                </p>
-                <p className="text-[10.5px] font-semibold uppercase tracking-[0.04em] text-ink-400">
-                  {user?.role}
-                </p>
-              </div>
-              <Avatar name={user?.name || user?.username} color={user?.avatar_color} emoji={user?.avatar_key} size="sm" ring />
-              <Button
-                aria-label="Ganti password"
-                title="Ganti password"
-                size="icon"
-                variant="ghost"
-                onClick={() => {
-                  setChangePwdCurrent('');
-                  setChangePwdNew('');
-                  setChangePwdError('');
-                  setChangePwdSuccess('');
-                  setChangePwdOpen(true);
-                }}
-                className="text-ink-500 hover:bg-black/5"
-              >
-                <Lock size={16} />
-              </Button>
+              <span className="hidden h-5 w-px bg-border sm:block" aria-hidden="true" />
+              {/* Superadmin mengubah password user lain lewat Data Master
+                  (endpoint /api/auth/change-password/:id), jadi aksi
+                  self-service disembunyikan dari menu akun ini. */}
+              <UserMenu
+                canChangePassword={!isSuper}
+                onChangePassword={openChangePassword}
+                onLogout={async () => { await logout(); navigate('/login'); }}
+              />
             </div>
           </div>
         </header>
 
-        <main id="main-content" className="min-w-0 w-full max-w-full flex-1 overflow-x-hidden px-4 lg:px-8 py-4 lg:py-7 pb-24 lg:pb-7">
+        <main id="main-content" className="app-main-scroll min-w-0 w-full max-w-full flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-4 lg:px-6 py-3 lg:py-5 pb-24 lg:pb-5">
           <div className="mx-auto w-full max-w-[1440px]">
             {/* Title row lives on the canvas (taste sheet), not in the top bar */}
             {(title || actions) && (
@@ -390,31 +411,69 @@ export default function Layout({ title, breadcrumb = [], actions, children }) {
         </footer>
 
         {/* Change Password Modal (self) */}
-        <Modal open={changePwdOpen} onClose={() => setChangePwdOpen(false)} title="Ganti Password Saya" width="max-w-md">
+        <Modal open={changePwdOpen} onClose={() => setChangePwdOpen(false)} title="Ganti Password" subtitle="Berlaku untuk semua sesi di perangkat lain" width="max-w-md">
           <form onSubmit={handleChangePassword} className="flex flex-col gap-4">
-            <div>
-              <label className="block text-[12px] font-semibold text-ink-700 mb-1">Password Lama</label>
+            <div className="relative">
+              <label className="block text-[12px] font-semibold text-ink-700 mb-1">Password saat ini</label>
               <input
-                type="password"
+                type={showCurrent ? 'text' : 'password'}
                 value={changePwdCurrent}
                 onChange={(e) => setChangePwdCurrent(e.target.value)}
-                placeholder="Masukkan password lama"
-                className="input w-full"
+                placeholder="Masukkan password saat ini"
+                className="input w-full pr-10"
                 disabled={changePwdLoading}
                 required
               />
+              <button
+                type="button"
+                onClick={() => setShowCurrent(!showCurrent)}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-ink-400 hover:text-ink-600"
+                aria-label={showCurrent ? 'Sembunyikan password' : 'Tampilkan password'}
+              >
+                {showCurrent ? <Eye size={16} /> : <EyeOff size={16} />}
+              </button>
             </div>
-            <div>
-              <label className="block text-[12px] font-semibold text-ink-700 mb-1">Password Baru</label>
+            <div className="relative">
+              <label className="block text-[12px] font-semibold text-ink-700 mb-1">Password baru</label>
               <input
-                type="password"
+                type={showNew ? 'text' : 'password'}
                 value={changePwdNew}
                 onChange={(e) => setChangePwdNew(e.target.value)}
-                placeholder="Masukkan password baru (minimal 6 karakter)"
-                className="input w-full"
+                placeholder="min 6 karakter"
+                className="input w-full pr-10"
+                disabled={changePwdLoading}
+                required
+                minLength={6}
+              />
+              <button
+                type="button"
+                onClick={() => setShowNew(!showNew)}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-ink-400 hover:text-ink-600"
+                aria-label={showNew ? 'Sembunyikan password' : 'Tampilkan password'}
+              >
+                {showNew ? <Eye size={16} /> : <EyeOff size={16} />}
+              </button>
+              <p className="text-[11px] text-ink-400 mt-1">min 6 karakter</p>
+            </div>
+            <div className="relative">
+              <label className="block text-[12px] font-semibold text-ink-700 mb-1">Konfirmasi password baru</label>
+              <input
+                type={showConfirm ? 'text' : 'password'}
+                value={changePwdConfirm}
+                onChange={(e) => setChangePwdConfirm(e.target.value)}
+                placeholder="Konfirmasi password baru"
+                className="input w-full pr-10"
                 disabled={changePwdLoading}
                 required
               />
+              <button
+                type="button"
+                onClick={() => setShowConfirm(!showConfirm)}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-ink-400 hover:text-ink-600"
+                aria-label={showConfirm ? 'Sembunyikan password' : 'Tampilkan password'}
+              >
+                {showConfirm ? <Eye size={16} /> : <EyeOff size={16} />}
+              </button>
             </div>
             {changePwdError && (
               <div className="p-3 rounded-lg border border-red-200 bg-red-50 text-red-700 text-sm">
@@ -430,8 +489,8 @@ export default function Layout({ title, breadcrumb = [], actions, children }) {
               <Button type="button" variant="ghost" onClick={() => setChangePwdOpen(false)} disabled={changePwdLoading}>
                 Batal
               </Button>
-              <Button type="submit" primary disabled={changePwdLoading || !changePwdCurrent || !changePwdNew}>
-                {changePwdLoading ? 'Mengubah…' : 'Simpan'}
+              <Button type="submit" variant="default" disabled={changePwdLoading || !changePwdCurrent || !changePwdNew || !changePwdConfirm || changePwdNew !== changePwdConfirm} className="bg-[#0c5848] text-white hover:bg-[#0a4a3c]">
+                {changePwdLoading ? 'Mengubah…' : 'Simpan Password Baru'}
               </Button>
             </div>
           </form>
