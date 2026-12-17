@@ -1,14 +1,58 @@
-﻿import { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { Plus, Minus, Search } from 'lucide-react';
+﻿import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { Plus, Minus, Search, ChevronDown } from 'lucide-react';
 import { Button, buttonVariants } from '../components/ui/button';
-import { Select, SelectTrigger, SelectContent, SelectItem, SelectValue } from '../components/ui/select';
+import ComboSelect from '../components/ComboSelect';
 import { cn } from 'cn';
-import Icon from '../components/Icon';
-import { branchRegionIds, cityOf, filterBranches, buildOrgTree, pruneTree, countPositions } from '../lib/orgTree';
+import { getDocument, listDocuments } from '../api';
+import { branchRegionIds, cityOf } from '../lib/orgTree';
 import { docMatchesYear } from '../lib/docFilters';
+import { apiMonthsInRange } from '../lib/period';
+import { fmtNum } from '../lib/format';
 
-const fmtNum = (n) => (n === null || n === undefined || n === '' ? '-' : Number(n).toLocaleString('id-ID'));
+const parseMoney = (v) => { if (!v && v !== 0) return null; const n = Number(v); return Number.isFinite(n) ? n : null; };
+const isFinal = (s) => String(s || '').toLowerCase() === 'final';
+const isDraft = (s) => String(s || '').toLowerCase() === 'draft';
+// 0 = SPV, 1 = Sales: dipakai untuk urutan matriks (SPV selalu di atas).
+const kindRank = (docs) => (docs.some((d) => d.doc_kind === 'spv') ? 0 : 1);
+const rp = (n) => (n === null || n === undefined || n === '' ? '-' : `Rp ${fmtNum(n)}`);
+
+// Matriks bulanan: label pendek seperti lembar rekap, label asli tetap di title.
+const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+const CRITERIA_SHORT = {
+  'LANGGANAN TRANSAKSI': 'Langganan Transaksi',
+  'EFFECTIVE CALLS': 'Effective Calls',
+  'ITEM / FAKTOR': 'Lines',
+  'TOTAL OMZET': 'Omzet',
+  'GOLONGAN PRODUK': 'Golongan',
+  'GOL YG GUGUR KURANG DARI 50%': 'Penalti',
+  'CALL COMPLIANCE': 'Call Compliance',
+};
+const CRITERIA_FALLBACK = Object.keys(CRITERIA_SHORT);
+// Urutan baris matriks yang disepakati; kriteria lain menyusul di belakang.
+const MATRIX_CRITERIA_ORDER = [
+  'LANGGANAN TRANSAKSI',
+  'EFFECTIVE CALLS',
+  'ITEM / FAKTOR',
+  'TOTAL OMZET',
+  'GOLONGAN PRODUK',
+  'GOL YG GUGUR KURANG DARI 50%',
+];
+
+// Satu warna per divisi, dipilih deterministik dari nama (divisi campur tetap kebaca).
+const DIVISI_COLORS = [
+  { bg: '#E7F3EC', fg: '#1D5A45', dot: '#2F8064' },
+  { bg: '#EAF1FB', fg: '#1D3F73', dot: '#3B6FB5' },
+  { bg: '#FDF1E4', fg: '#8A4A0E', dot: '#C77A25' },
+  { bg: '#F5EBFA', fg: '#5B2C77', dot: '#8E5BB0' },
+  { bg: '#FBEDEE', fg: '#8A2732', dot: '#C4535F' },
+  { bg: '#EEF0E5', fg: '#4E5A1B', dot: '#7C8B33' },
+];
+const divisiColor = (name) => {
+  let h = 0;
+  for (const ch of String(name || '')) h = (h * 31 + ch.charCodeAt(0)) % 997;
+  return DIVISI_COLORS[h % DIVISI_COLORS.length];
+};
 
 function EmptyState({ title, copy }) {
   return (
@@ -19,129 +63,44 @@ function EmptyState({ title, copy }) {
   );
 }
 
-// Lama kerja: "1 tahun 2 bulan 30 hari (20 Mei 2000)"
-function tenureLabel(joinDate) {
-  if (!joinDate) return '–';
-  const start = new Date(joinDate);
-  if (Number.isNaN(start.getTime())) return '–';
-  const now = new Date();
-  let years = now.getFullYear() - start.getFullYear();
-  let months = now.getMonth() - start.getMonth();
-  let days = now.getDate() - start.getDate();
-  if (days < 0) {
-    months -= 1;
-    days += new Date(now.getFullYear(), now.getMonth(), 0).getDate();
-  }
-  if (months < 0) {
-    years -= 1;
-    months += 12;
-  }
-  years = Math.max(0, years);
-  months = Math.max(0, months);
-  days = Math.max(0, days);
-  const dateStr = start.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
-  return `${years} tahun ${months} bulan ${days} hari (${dateStr})`;
-}
+// Satu lembar kriteria, read-only: kolom sama dengan form dokumen.
+export default function Dashboard({ documents = [], user, positions = [], masterData = {}, onNewDoc }) {
+  // Dashboard memuat daftarnya sendiri: prop `documents` hanya nilai awal (dipakai SSR/test).
+  const [docs, setDocs] = useState(documents);
 
-// Satu simpul tree: area / wilayah / cabang / position.
-// Barisnya bisa diklik untuk buka/tutup (tanpa harus klik ikon kecil).
-function TreeNode({ node, depth, expanded, onToggle, documentsFinal, year }) {
-  const kids = node.children || [];
-  const open = expanded.has(node.key);
-  const isPosition = node.kind === 'position';
-  const p = node.position;
-  const docStat = isPosition ? (documentsFinal[p.name] || { count: 0, total: 0 }) : { count: 0, total: 0 };
-  const docFinal = docStat.count;
-  const docTotalRp = docStat.total;
-  const displayName = isPosition && p.position_type === 'SALES' && p.sales_code
-    ? `${p.sales_code} ${p.name}`
-    : node.label;
-  const toggleable = kids.length > 0;
-
-  const rowProps = toggleable
-    ? {
-        role: 'button',
-        tabIndex: 0,
-        'aria-expanded': open,
-        onClick: () => onToggle(node.key),
-        onKeyDown: (e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            onToggle(node.key);
-          }
-        },
-      }
-    : {};
-
-  return (
-    <div className="org-node">
-      <div className={`org-row${toggleable ? ' is-toggle' : ''}`} {...rowProps}>
-        <span className="org-role">{isPosition ? p.position_type : node.badge}</span>
-        {isPosition ? (
-          <Link className="org-name" to={`/insetif?name=${encodeURIComponent(p.name)}`}>{displayName}</Link>
-        ) : (
-          <span className="org-name">{displayName}</span>
-        )}
-        {isPosition && <span className="org-tenure">{tenureLabel(p.join_date)}</span>}
-        {toggleable && (
-          <span className={`org-toggle${open ? ' open' : ''}`} aria-hidden="true">
-            {open ? <Minus size={13} /> : <Plus size={13} />}
-          </span>
-        )}
-      </div>
-        {isPosition && (
-        <div className="org-summary">
-          <span className="org-summary-item">Insentif yang diterima tahun {year}: <span className="org-summary-value">{docFinal} kali · Rp {fmtNum(docTotalRp)}</span></span>
-        </div>
-      )}
-      {toggleable && open && (
-        <div className="org-children">
-          {kids.map((child) => (
-            <TreeNode
-              key={child.key}
-              node={child}
-              depth={depth + 1}
-              expanded={expanded}
-              onToggle={onToggle}
-              documentsFinal={documentsFinal}
-              year={year}
-            />
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-export default function Dashboard({ documents = [], user, positions = [], users = [], masterData = {}, onNewDoc }) {
-  // expanded kosong = semua tertutup secara default (lihat gambar referensi).
-  const [expanded, setExpanded] = useState(() => new Set());
   const [query, setQuery] = useState('');
   const [areaId, setAreaId] = useState('');
   const [city, setCity] = useState('');
   const [branchId, setBranchId] = useState('');
-  // Default: tahun berjalan. Dokumen dihitung per tahun yang dipilih.
   const [year, setYear] = useState(() => String(new Date().getFullYear()));
+  const [formatMode, setFormatMode] = useState('check'); // check | pct | nilai
+  const [divisiFilter, setDivisiFilter] = useState([]);
+  const [jabatanFilter, setJabatanFilter] = useState('all'); // all | sales | spv
+  const [detailById, setDetailById] = useState(() => new Map());
+  const [hoverMonthCol, setHoverMonthCol] = useState(null);
+  const [collapsedPeople, setCollapsedPeople] = useState(() => new Set());
+  const navigate = useNavigate();
 
   const yearOptions = useMemo(() => {
     const years = new Set([String(new Date().getFullYear())]);
-    documents.forEach((d) => {
+    docs.forEach((d) => {
       [d.period, d.period_end].forEach((p) => {
         const y = String(p || '').slice(0, 4);
         if (/^\d{4}$/.test(y)) years.add(y);
       });
     });
     return [...years].sort((a, b) => b.localeCompare(a));
-  }, [documents]);
+  }, [docs]);
 
-  const toggleNode = (key) => setExpanded((prev) => {
-    const next = new Set(prev);
-    if (next.has(key)) next.delete(key);
-    else next.add(key);
-    return next;
-  });
+  // Muat daftar dokumen sekali saat halaman dibuka (list hanya berisi header).
+  useEffect(() => {
+    let alive = true;
+    listDocuments()
+      .then((res) => { if (alive) setDocs(res.documents || []); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, []);
 
-  const activePositions = useMemo(() => positions.filter((p) => p.active !== 0), [positions]);
   const regions = useMemo(() => (masterData.regions || []).filter((r) => r.is_active !== 0), [masterData.regions]);
   const branches = useMemo(() => (masterData.branches || []).filter((b) => b.is_active !== 0), [masterData.branches]);
 
@@ -156,145 +115,370 @@ export default function Dashboard({ documents = [], user, positions = [], users 
     [areaBranches, city],
   );
 
-  // Pool cabang setelah ketiga filter diterapkan (AND).
-  const branchPool = useMemo(
-    () => filterBranches(branches, { areaId, city, branchId }),
-    [branches, areaId, city, branchId],
-  );
+  // Dokumen terfilter (tahun + teks + area/wilayah/cabang), dipakai tabel Sales/SPV dan KPI.
+  const positionById = useMemo(() => new Map(positions.map((p) => [Number(p.id), p])), [positions]);
+  const branchById = useMemo(() => new Map(branches.map((b) => [Number(b.id), b])), [branches]);
 
-  // Susun tree: area -> wilayah -> cabang -> jabatan user (BM -> SPV -> SALES).
-  const fullTree = useMemo(
-    () => buildOrgTree({ regions, branches: branchPool, positions: activePositions }),
-    [regions, branchPool, activePositions],
-  );
+  const branchNameOf = (doc) => {
+    const pos = positionById.get(Number(doc?.salesman_position_id || doc?.position_id || 0));
+    const bid = pos?.branch_id || pos?.branch_ids?.[0];
+    return branchById.get(Number(bid))?.name || doc?.wilayah || '-';
+  };
 
-  // Pencarian menyaring tree; aturannya di lib/orgTree.js (pruneTree).
-  const prunedTree = useMemo(() => pruneTree(fullTree, query), [fullTree, query]);
-  const totalSales = countPositions(prunedTree, "SALES");
-
-  const documentsFinal = useMemo(() => {
-    const stats = {};
-    documents.forEach((d) => {
-      if (String(d.status).toLowerCase() === 'final' && docMatchesYear(d, year)) {
-        const s = stats[d.salesman] || { count: 0, total: 0 };
-        s.count += 1;
-        s.total += Number(d.insentif_total || 0);
-        stats[d.salesman] = s;
+  const filteredDocs = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const docBranch = (d) => {
+      const pos = positionById.get(Number(d.salesman_position_id || d.position_id || 0));
+      const bid = pos?.branch_id || pos?.branch_ids?.[0];
+      return branchById.get(Number(bid)) || null;
+    };
+    const matchesText = (d) => !q || [d.salesman, d.product, d.divisi, d.wilayah, d.period, d.status]
+      .some((v) => String(v || '').toLowerCase().includes(q));
+    const matchesDivisi = (d) => !divisiFilter.length
+      || divisiFilter.some((name) => String(name).toLowerCase() === String(d.divisi || '').toLowerCase());
+    const matchesJabatan = (d) => jabatanFilter === 'all'
+      || (jabatanFilter === 'spv' ? d.doc_kind === 'spv' : d.doc_kind !== 'spv');
+    const matchesOrg = (d) => {
+      if (!areaId && !city && !branchId) return true;
+      const b = docBranch(d);
+      const cityName = b?.city || d.wilayah || '';
+      if (branchId) {
+        const target = branchById.get(Number(branchId));
+        return String(b?.id || '') === String(branchId) || (!b && cityName === target?.city);
       }
+      if (city) return String(cityName).toLowerCase() === String(city).toLowerCase();
+      if (areaId) return b ? branchRegionIds(b).includes(Number(areaId)) : false;
+      return true;
+    };
+    return docs.filter((d) => docMatchesYear(d, year) && matchesText(d) && matchesDivisi(d) && matchesJabatan(d) && matchesOrg(d));
+  }, [docs, query, year, areaId, city, branchId, divisiFilter, jabatanFilter, positionById, branchById]);
+
+  const divisiOptions = useMemo(
+    () => [...new Set(docs.map((d) => String(d.divisi || '').trim()).filter(Boolean))].sort(),
+    [docs],
+  );
+
+  // Rincian per dokumen (baris kriteria) untuk matriks. Cache per id supaya tidak
+  // menembak ulang saat filter berubah.
+  // shortcut: satu request per dokumen; pindah ke endpoint ringkasan kalau dokumen > ~200.
+  const detailRef = useRef(detailById);
+  useEffect(() => { detailRef.current = detailById; }, [detailById]);
+  useEffect(() => {
+    const pending = filteredDocs.filter((d) => !detailRef.current.has(d.id));
+    if (!pending.length) return undefined;
+    let alive = true;
+    Promise.all(pending.map((d) => getDocument(d.id)
+      .then((res) => [d.id, res.document])
+      .catch(() => [d.id, null])))
+      .then((pairs) => {
+        if (!alive) return;
+        setDetailById((prev) => {
+          const next = new Map(prev);
+          pairs.forEach(([id, doc]) => { if (doc) next.set(id, doc); });
+          return next;
+        });
+      });
+    return () => { alive = false; };
+  }, [filteredDocs]);
+
+  // Urutan baris kriteria: urutan tetap di atas, sisanya menyusul sesuai sort_order.
+  // Call Compliance hanya tampil di detail dokumen, bukan di matriks.
+  const criteriaOrder = useMemo(() => {
+    const seen = new Map();
+    detailById.forEach((doc) => (doc.criteria_rows || []).forEach((r) => {
+      if (!seen.has(r.label)) seen.set(r.label, Number(r.sort_order) || 0);
+    }));
+    const labels = [...seen.entries()].sort((a, b) => a[1] - b[1]).map(([label]) => label);
+    const rank = (label) => {
+      const i = MATRIX_CRITERIA_ORDER.indexOf(label);
+      return i === -1 ? MATRIX_CRITERIA_ORDER.length : i;
+    };
+    return (labels.length ? labels : CRITERIA_FALLBACK)
+      .filter((label) => label !== 'CALL COMPLIANCE')
+      .sort((a, b) => rank(a) - rank(b));
+  }, [detailById]);
+
+  // Kelompokkan per divisi lalu per orang. Satu orang bisa punya banyak dokumen (per bulan).
+  const matrixGroups = useMemo(() => {
+    const groups = new Map();
+    filteredDocs.forEach((d) => {
+      const divisi = String(d.divisi || 'TANPA DIVISI').trim().toUpperCase();
+      const name = d.salesman || '-';
+      if (!groups.has(divisi)) groups.set(divisi, new Map());
+      const people = groups.get(divisi);
+      if (!people.has(name)) people.set(name, []);
+      people.get(name).push(d);
     });
-    return stats;
-  }, [documents, year]);
+    return [...groups.entries()]
+      .map(([divisi, people]) => ({
+        divisi,
+        people: [...people.entries()]
+          .map(([name, list]) => ({ name, docs: list }))
+          // SPV dulu, Sales sesudahnya; nama alfabetis di dalam jenis yang sama.
+          .sort((a, b) => kindRank(a.docs) - kindRank(b.docs) || a.name.localeCompare(b.name)),
+      }))
+      // Grup divisi yang punya SPV tampil lebih dulu, lalu alfabetis.
+      .sort((a, b) => kindRank(a.people[0].docs) - kindRank(b.people[0].docs) || a.divisi.localeCompare(b.divisi));
+  }, [filteredDocs]);
 
-  const hasFilter = Boolean(query.trim() || areaId || city || branchId);
+  const monthKeys = useMemo(
+    () => MONTH_LABELS.map((_, i) => `${year}-${String(i + 1).padStart(2, '0')}`),
+    [year],
+  );
 
-  // Base UI Select.Value menampilkan nilai mentah (id) kecuali `items` diberikan.
-  const areaItems = useMemo(() => Object.fromEntries(regions.map((r) => [String(r.id), r.name])), [regions]);
-  const branchItems = useMemo(() => Object.fromEntries(branchOptions.map((b) => [String(b.id), b.name])), [branchOptions]);
+  // Filter toolbar: nilai tampil = nama, nilai simpan = id (lihat pick handler).
+  const areaLabel = regions.find((r) => String(r.id) === String(areaId))?.name || '';
+  const branchLabel = branchOptions.find((b) => String(b.id) === String(branchId))?.name || '';
+  const areaOptions = useMemo(() => [{ value: 'Semua area' }, ...regions.map((r) => ({ value: r.name, data: r }))], [regions]);
+  const citySelectOptions = useMemo(() => [{ value: 'Semua wilayah' }, ...cityOptions.map((c) => ({ value: c }))], [cityOptions]);
+  const branchSelectOptions = useMemo(
+    () => [{ value: 'Semua cabang' }, ...branchOptions.map((b) => ({ value: b.name, hint: b.city || '', data: b }))],
+    [branchOptions],
+  );
+  const yearSelectOptions = useMemo(() => yearOptions.map((y) => ({ value: y })), [yearOptions]);
+
+  const toggleDivisi = (name) => setDivisiFilter((cur) => (
+    cur.includes(name) ? cur.filter((x) => x !== name) : [...cur, name]
+  ));
+
+  // Isi satu sel matriks: centang / persen / nilai mentah, sesuai format yang dipilih.
+  // Mode centang: tiap sel (baris x bulan) selalu terisi ✓ atau ✗, dinilai independen per bulan.
+  const gugurMark = (aria = 'gugur') => <span className="mark gugur" aria-label={aria}>✗</span>;
+  const matrixCell = (doc, label) => {
+    const row = (detailById.get(doc.id)?.criteria_rows || []).find((r) => r.label === label);
+    if (!row) return formatMode === 'check' ? gugurMark() : '';
+    const isOmzet = label === 'TOTAL OMZET';
+    const isCall = label === 'CALL COMPLIANCE';
+    const target = isOmzet ? 100 : (parseMoney(row.target_value) ?? 0);
+    const ach = parseMoney(row.achievement_value) ?? 0;
+    const pct = isCall
+      ? (parseMoney(row.percentage_value) ?? (target > 0 ? (ach / target) * 100 : 0))
+      : isOmzet ? ach : (target > 0 ? (ach / target) * 100 : 0);
+    if (formatMode === 'pct') {
+      return <span className={target > 0 && pct >= 100 ? 'matrix-ok' : 'matrix-muted'}>{target > 0 ? `${pct.toFixed(0)}%` : '-'}</span>;
+    }
+    if (formatMode === 'nilai') {
+      return <span className="num">{isOmzet ? `${ach.toFixed(1)}%` : fmtNum(row.achievement_value)}</span>;
+    }
+    if (target <= 0 && pct < 100) return gugurMark();
+    return pct >= 100
+      ? <span className="mark ok" aria-label="tercapai">✓</span>
+      : gugurMark();
+  };
+
+  // Klik sel bulan di matriks: bulan berdokumen membuka rinciannya di halaman Analisa Dokumen,
+  // bulan kosong langsung membuka form dokumen baru.
+  const selectMatrixDoc = (doc) => navigate(`/insetif?openDoc=${doc.id}`);
+  const selectEmptyMonth = () => { if (user?.role === 'observer') navigate('/insetif'); else onNewDoc?.(); };
+  const matrixCellBtn = (monthLabel, content, onClick, hint) => (
+    <button
+      type="button"
+      className="matrix-cell-btn"
+      title={hint || `Detail dokumen ${monthLabel} ${year}`}
+      aria-label={hint ? `Lihat bulan ${monthLabel} ${year}: ${hint}` : `Lihat detail dokumen bulan ${monthLabel} ${year}`}
+      onClick={onClick}
+    >
+      {content}
+    </button>
+  );
+  const matrixDocCell = (doc, monthLabel, content) => matrixCellBtn(monthLabel, content, () => selectMatrixDoc(doc));
+  const matrixEmptyCell = (monthLabel, content) => matrixCellBtn(monthLabel, content, selectEmptyMonth, 'belum ada dokumen');
 
   return (
     <>
       <div className="page-head">
         <div className="page-head-copy">
           <h1>Dashboard</h1>
-          <p>Ringkasan dokumen dan struktur tim insentif.</p>
+          <p>Ringkasan dokumen, kriteria insentif, dan struktur tim.</p>
         </div>
         <div className="page-head-actions">
-          <Link className={cn(buttonVariants({ variant: 'outline' }), 'h-9 px-4')} to="/insetif">Lihat semua dokumen</Link>
-          <Button onClick={onNewDoc} disabled={user?.role === 'observer'} className="h-9 px-4">
-            <Icon size={16}><path d="M12 5v14M5 12h14" /></Icon>Tambah Dokumen
+          <Link className={cn(buttonVariants({ variant: 'outline' }), 'h-8 px-3 text-[12.5px]')} to="/insetif">Semua dokumen</Link>
+          <Button onClick={onNewDoc} disabled={user?.role === 'observer'} className="h-8 px-3 text-[12.5px]">
+            <Plus size={15} />Tambah Dokumen
           </Button>
         </div>
       </div>
 
-      <div className="dash-grid">
-        <div className="dash-main">
-          <article className="card">
-            <div className="card-head">
-              <div>
-                <h2 className="card-title">Struktur Jabatan</h2>
-              </div>
-              <span className="card-note">{totalSales} sales</span>
+      <article className="card">
+        {/* Filter berjenjang + pencarian */}
+        <div className="console-toolbar mb-3">
+          <div>
+            <label htmlFor="dash-search" className="block text-[11px] font-semibold text-ink-500 mb-1">Cari</label>
+            <div className="dash-search flex h-8 items-center gap-2 rounded-md border border-input px-2.5 focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50">
+              <Search size={14} className="shrink-0 text-[var(--ink-3)]" aria-hidden="true" />
+              <input
+                id="dash-search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Cari cabang, distributor, atau nama jabatan..."
+                className="w-full min-w-0 bg-transparent text-[12.5px] outline-none placeholder:text-muted-foreground"
+                aria-label="Cari struktur jabatan"
+              />
             </div>
+          </div>
+          <div>
+            <label htmlFor="dash-tahun" className="block text-[11px] font-semibold text-ink-500 mb-1">Tahun</label>
+            <ComboSelect id="dash-tahun" compact displayValue={year} value={year} options={yearSelectOptions} onChange={setYear} placeholder="Pilih tahun" />
+          </div>
+          <div>
+            <label htmlFor="dash-cabang" className="block text-[11px] font-semibold text-ink-500 mb-1">Cabang / Distributor</label>
+            <ComboSelect
+              id="dash-cabang"
+              compact
+              displayValue={branchLabel}
+              value={branchLabel}
+              options={branchSelectOptions}
+              onChange={(_name, _picked, opt) => setBranchId(opt?.data?.id ? String(opt.data.id) : '')}
+              placeholder="Semua cabang"
+            />
+          </div>
+        </div>
 
-            {/* Filter berjenjang + pencarian */}
-            <div className="flex flex-col gap-3 mb-4">
-              {/* Ikon jadi sibling flex, bukan absolute — teks placeholder tidak pernah tertimpa. */}
-              <div className="dash-search flex h-8 items-center gap-2 rounded-lg border border-input px-2.5 focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50">
-                <Search size={15} className="shrink-0 text-[var(--ink-3)]" aria-hidden="true" />
-                <input
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Cari area, wilayah, cabang, atau nama jabatan..."
-                  className="w-full min-w-0 bg-transparent text-base outline-none placeholder:text-muted-foreground md:text-sm"
-                  aria-label="Cari struktur jabatan"
-                />
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-                <div>
-                  <label htmlFor="dash-tahun" className="block text-[12px] font-medium text-[var(--ink-2)] mb-1">Tahun</label>
-                  <Select value={year} onValueChange={setYear}>
-                    <SelectTrigger id="dash-tahun" className="h-10 w-full"><SelectValue placeholder="Pilih tahun" /></SelectTrigger>
-                    <SelectContent>
-                      {yearOptions.map((y) => <SelectItem key={y} value={y}>{y}</SelectItem>)}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div>
-                  <label htmlFor="dash-area"className="block text-[12px] font-medium text-[var(--ink-2)] mb-1">Area</label>
-                  <Select value={areaId} items={areaItems} onValueChange={(v) => { setAreaId(v); setCity(''); setBranchId(''); }}>
-                    <SelectTrigger id="dash-area" className="h-10 w-full"><SelectValue placeholder="Semua area" /></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="">Semua area</SelectItem>
-                      {regions.map((r) => <SelectItem key={r.id} value={String(r.id)}>{r.name}</SelectItem>)}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div>
-                  <label htmlFor="dash-wilayah" className="block text-[12px] font-medium text-[var(--ink-2)] mb-1">Wilayah</label>
-                  <Select value={city} onValueChange={(v) => { setCity(v); setBranchId(''); }}>
-                    <SelectTrigger id="dash-wilayah" className="h-10 w-full"><SelectValue placeholder="Semua wilayah" /></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="">Semua wilayah</SelectItem>
-                      {cityOptions.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div>
-                  <label htmlFor="dash-cabang" className="block text-[12px] font-medium text-[var(--ink-2)] mb-1">Cabang / Distributor</label>
-                  <Select value={branchId} items={branchItems} onValueChange={setBranchId}>
-                    <SelectTrigger id="dash-cabang" className="h-10 w-full"><SelectValue placeholder="Semua cabang" /></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="">Semua cabang</SelectItem>
-                      {branchOptions.map((b) => <SelectItem key={b.id} value={String(b.id)}>{b.name}</SelectItem>)}
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-            </div>
+        <div className="flex flex-wrap items-center gap-1.5 mb-3" aria-label="Filter divisi">
+          <span className="text-[11px] font-semibold text-ink-500 mr-1">Divisi</span>
+          <button type="button" className={`filter-chip${!divisiFilter.length ? ' is-on' : ''}`} aria-pressed={!divisiFilter.length} onClick={() => setDivisiFilter([])}>
+            Semua
+          </button>
+          {divisiOptions.map((name) => {
+            const c = divisiColor(name);
+            const on = divisiFilter.includes(name);
+            return (
+              <button
+                key={name}
+                type="button"
+                className={`filter-chip${on ? ' is-on' : ''}`}
+                aria-pressed={on}
+                onClick={() => toggleDivisi(name)}
+                style={on ? { background: c.bg, color: c.fg, borderColor: c.dot } : undefined}
+              >
+                <span className="chip-dot" style={{ background: c.dot }} />{name}
+              </button>
+            );
+          })}
+          <span className="text-[11px] font-semibold text-ink-500 ml-3 mr-1">Jabatan</span>
+          {[
+            { id: 'all', label: 'Semua' },
+            { id: 'sales', label: 'Sales', style: { background: '#E7F4EE', color: '#0C5848', borderColor: '#9CC9B8' }, dot: '#1F6B50' },
+            { id: 'spv', label: 'SPV', style: { background: '#E8EEFD', color: '#1D4ED8', borderColor: '#A9BEEF' }, dot: '#1D4ED8' },
+          ].map((j) => {
+            const on = jabatanFilter === j.id;
+            return (
+              <button
+                key={j.id}
+                type="button"
+                className={`filter-chip${on ? ' is-on' : ''}`}
+                aria-pressed={on}
+                onClick={() => setJabatanFilter(j.id)}
+                style={on && j.style ? j.style : undefined}
+              >
+                {j.dot && <span className="chip-dot" style={{ background: j.dot }} />}{j.label}
+              </button>
+            );
+          })}
+        </div>
 
-            {prunedTree.length ? (
-              <div className="org-tree">
-                {prunedTree.map((node) => (
-                  <TreeNode
-                    key={node.key}
-                    node={node}
-                    depth={0}
-                    expanded={expanded}
-                    onToggle={toggleNode}
-                    documentsFinal={documentsFinal}
-                    year={year}
-                  />
+        <div>
+            <div className="matrix-toolbar">
+              <p className="matrix-note">Ringkasan capaian per sales, per bulan · tahun {year}</p>
+              <div className="seg" role="group" aria-label="Format nilai">
+                {[['check', 'Centang'], ['pct', 'Persen'], ['nilai', 'Nilai']].map(([id, label]) => (
+                  <button key={id} type="button" className="seg-btn" aria-pressed={formatMode === id} onClick={() => setFormatMode(id)}>
+                    {label}
+                  </button>
                 ))}
               </div>
-            ) : (
-              <EmptyState
-                title={hasFilter ? 'Tidak ada yang cocok' : 'Belum ada data jabatan'}
-                copy={hasFilter ? 'Ubah kata kunci atau filter yang dipilih.' : 'Tambah jabatan BM, SPV, dan sales di Data Master.'}
-              />
-            )}
-          </article>
-        </div>
-      </div>
+            </div>
+            {matrixGroups.length ? matrixGroups.map((group) => {
+              const c = divisiColor(group.divisi);
+              return (
+                <section key={group.divisi} className="matrix-group" aria-label={`Divisi ${group.divisi}`}>
+                  <div className="matrix-group-head">
+                    <span className="div-tag" style={{ background: c.bg, color: c.fg, borderColor: c.dot }}>
+                      <span className="chip-dot" style={{ background: c.dot }} />{group.divisi}
+                    </span>
+                    <span className="matrix-note">{group.people.length} orang</span>
+                  </div>
+                  {group.people.map((person) => {
+                    const monthDoc = new Map();
+                    person.docs.forEach((d) => {
+                      if (d.doc_kind === 'spv') {
+                        apiMonthsInRange(d.period, d.period_end || d.period).forEach((m) => monthDoc.set(m, d));
+                      } else {
+                        monthDoc.set(d.period, d);
+                      }
+                    });
+                    const kind = person.docs.some((d) => d.doc_kind === 'spv') ? 'SPV' : 'Sales';
+                    const kindStyle = kind === 'SPV'
+                      ? { bg: '#E8EEFD', fg: '#1D4ED8', border: '#A9BEEF', dot: '#1D4ED8' }
+                      : { bg: '#E7F4EE', fg: '#0C5848', border: '#9CC9B8', dot: '#1F6B50' };
+                    const personKey = `${group.divisi}|${person.name}`;
+                    const collapsed = collapsedPeople.has(personKey);
+                    return (
+                      <article key={person.name} className="matrix-block">
+                        <button
+                          type="button"
+                          className="matrix-head matrix-head-btn"
+                          aria-expanded={!collapsed}
+                          title={collapsed ? 'Tampilkan matriks' : 'Sembunyikan matriks'}
+                          onClick={() => setCollapsedPeople((prev) => {
+                            const next = new Set(prev);
+                            if (next.has(personKey)) next.delete(personKey);
+                            else next.add(personKey);
+                            return next;
+                          })}
+                        >
+                          <strong>{person.name}</strong>
+                          <span className="div-tag" style={{ background: kindStyle.bg, color: kindStyle.fg, borderColor: kindStyle.border }}>
+                            <span className="chip-dot" style={{ background: kindStyle.dot }} />{kind}
+                          </span>
+                          <span className="div-tag" style={{ background: c.bg, color: c.fg, borderColor: c.dot }}>
+                            <span className="chip-dot" style={{ background: c.dot }} />{group.divisi}
+                          </span>
+                          <span className="matrix-meta">{branchNameOf(person.docs[0])} · {person.docs.length} dokumen · Total insentif 1 tahun: {rp(person.docs.reduce((s, d) => s + Number(d.insentif_total || 0), 0))}</span>
+                          <span className="matrix-head-chevron" style={{ transform: collapsed ? 'rotate(-90deg)' : 'rotate(0deg)' }} aria-hidden="true"><ChevronDown size={16} /></span>
+                        </button>
+                        {!collapsed && (
+                        <div className="table-wrap">
+                          <table className="data-table matrix-table" onMouseLeave={() => setHoverMonthCol(null)}>
+                            <thead>
+                              <tr>
+                                <th>Kriteria</th>
+                                {MONTH_LABELS.map((m, mi) => {
+                                  const doc = monthDoc.get(monthKeys[mi]);
+                                  return <th key={m} className={`has-doc${hoverMonthCol === `${group.divisi}|${person.name}|${mi}` ? ' col-hover' : ''}`} onMouseEnter={() => setHoverMonthCol(`${group.divisi}|${person.name}|${mi}`)}>{doc ? matrixDocCell(doc, m, m) : matrixEmptyCell(m, m)}</th>;
+                                })}
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {criteriaOrder.map((label) => (
+                                <tr key={label}>
+                                  <td title={label}>{CRITERIA_SHORT[label] || label}</td>
+                                  {monthKeys.map((mk, mi) => {
+                                    const doc = monthDoc.get(mk);
+                                    return <td key={mk} className={`matrix-cell has-doc${hoverMonthCol === `${group.divisi}|${person.name}|${mi}` ? ' col-hover' : ''}`} onMouseEnter={() => setHoverMonthCol(`${group.divisi}|${person.name}|${mi}`)}>{doc ? matrixDocCell(doc, MONTH_LABELS[mi], matrixCell(doc, label)) : matrixEmptyCell(MONTH_LABELS[mi], formatMode === 'check' ? gugurMark() : '')}</td>;
+                                  })}
+                                </tr>
+                              ))}
+                              <tr className="matrix-total">
+                                <td>Insentif yang didapat</td>
+                                {monthKeys.map((mk, mi) => {
+                                  const doc = monthDoc.get(mk);
+                                  return <td key={mk} className={`matrix-cell num has-doc${hoverMonthCol === `${group.divisi}|${person.name}|${mi}` ? ' col-hover' : ''}`} onMouseEnter={() => setHoverMonthCol(`${group.divisi}|${person.name}|${mi}`)}>{doc ? matrixDocCell(doc, MONTH_LABELS[mi], rp(doc.insentif_total)) : matrixEmptyCell(MONTH_LABELS[mi], rp(0))}</td>;
+                                })}
+                              </tr>
+                            </tbody>
+                          </table>
+                        </div>
+                        )}
+                      </article>
+                    );
+                  })}
+                </section>
+              );
+            }) : <EmptyState title="Belum ada data" copy="Dokumen sales atau SPV akan tampil di sini setelah dibuat." />}
+          </div>
+      </article>
+
     </>
   );
 }

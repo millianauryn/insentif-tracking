@@ -1,5 +1,0 @@
-node_modules
-data
-*.sqlite*
-*.test.js
-test-results

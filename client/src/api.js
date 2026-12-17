@@ -73,7 +73,7 @@ export async function apiRequest(path, options = {}) {
 export async function downloadExcel(ids) {
   const res = await fetch(buildUrl('/api/documents/export-excel'), {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...(getCookie('csrf_token') ? { 'X-CSRF-Token': getCookie('csrf_token') } : {}) },
     credentials: 'include',
     body: JSON.stringify({ ids }),
   });

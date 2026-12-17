@@ -1,27 +1,22 @@
-import { useEffect, useMemo, useState, useRef, useCallback } from 'react';
+import { useEffect, useId, useMemo, useState, useRef, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
-import {
-  Select,
-  SelectTrigger,
-  SelectContent,
-  SelectItem,
-  SelectValue,
-} from '../components/ui/select';
 import { Badge } from '../components/ui/badge';
 import { useToast } from '../components/Toast';
 import { useAuth } from '../context/AuthContext';
-import { toApiPeriod } from '../lib/period';
+import { toApiPeriod, fromApiPeriod } from '../lib/period';
+import { fmtNum } from '../lib/format';
 import { docPeriodLabel, docMatchesSpv } from '../lib/docFilters';
 import { docMatchesScope, docMatchesPeriodeRange, positionBranchId, sortDocsByHierarchy } from '../lib/docHierarchy';
 import { branchRegionIds } from '../lib/orgTree';
+import { isPositionActive } from '../lib/positionFilters';
 import MonthPicker from '../components/MonthPicker';
+import ComboSelect from '../components/ComboSelect';
 import { downloadExcel, errMsg, getDocument, getDocumentHistory } from '../api';
 import ListPager from '../components/ListPager';
-import { Search, ChevronLeft, ChevronRight, Plus, Loader2, FolderOpen, RotateCcw, Download } from 'lucide-react';
+import { Search, ChevronLeft, ChevronRight, Plus, Loader2, FolderOpen, RotateCcw, Download, SlidersHorizontal, X } from 'lucide-react';
 
-const fmtNum = (n) => (n === null || n === undefined || n === '' ? '-' : Number(n).toLocaleString('id-ID'));
 const parseMoney = (v) => { if (!v && v !== 0) return null; const n = Number(v); return Number.isFinite(n) ? n : null; };
 const pctOf = (a, t) => (Number(t) > 0 ? (Number(a) / Number(t)) * 100 : 0);
 const ketOf = (a, t) => (Number(t) > 0 && pctOf(a, t) >= 100 ? 'Tercapai' : Number(t) > 0 ? 'Gugur' : '');
@@ -50,9 +45,6 @@ function isTotalOmzet(row) {
 function FullDocPreview({ doc }) {
   const golongan = doc.golongan_rows || [];
   const kriteria = doc.criteria_rows || [];
-  const kw = doc.kwitansi || {};
-  const tujuan = kw.keterangan || kw.jumlahUang || (doc.period ? `Incentive penjualan bulan ${docPeriodLabel(doc)}` : '');
-
   const autoSum = kriteria.reduce((s, r) => s + (parseMoney(r.incentive_amount) ?? 0), 0);
   const effectiveInsentif = doc.insentif_total ?? autoSum;
 
@@ -68,17 +60,6 @@ function FullDocPreview({ doc }) {
     </>
   );
 
-  const sectionDivisi = (() => {
-    const out = [];
-    let current = null;
-    golongan.forEach((r) => {
-      out.push(current);
-      if (isDivisiLabel(r.label)) current = r.divisi ? String(r.divisi) : null;
-      else if (isTotalDivisiLabel(r.label)) current = null;
-    });
-    return out;
-  })();
-
   return (
     <div className="space-y-5 text-[13px]">
       <div className="text-center border border-[var(--line)] rounded-lg px-3 py-3 bg-[#fbfdfc]">
@@ -91,8 +72,7 @@ function FullDocPreview({ doc }) {
       <div className="overflow-x-auto border border-[var(--line)] rounded-lg">
         <table className="w-full table-fixed text-[10.5px] leading-[1.25]">
           <colgroup>
-            <col className="w-[28%]" />
-            <col className="w-[130px]" />
+            <col className="w-[36%]" />
             <col />
             <col className="w-[16%]" />
             <col className="w-[16%]" />
@@ -101,7 +81,6 @@ function FullDocPreview({ doc }) {
           <thead>
             <tr className="bg-[#e8eef3] text-left">
               <th className="border border-[var(--line)] px-1 py-0.5 break-words">GOLONGAN</th>
-              <th className="border border-[var(--line)] px-1 py-0.5 text-center break-words">JENIS</th>
               <th className="border border-[var(--line)] px-1 py-0.5 text-right break-words">TARGET</th>
               <th className="border border-[var(--line)] px-1 py-0.5 text-right break-words">TERCAPAI (%)</th>
               <th className="border border-[var(--line)] px-1 py-0.5 break-words">KET</th>
@@ -109,15 +88,14 @@ function FullDocPreview({ doc }) {
             </tr>
           </thead>
           <tbody>
-            {golongan.map((r, idx) => {
+            {golongan.map((r) => {
               const label = displayLabel(r.label);
               const divisiRow = isDivisiLabel(r.label);
               const groupRow = !!r.is_group || isTotalDivisiLabel(r.label);
-              const activeDivisi = sectionDivisi[idx] || null;
               if (divisiRow) {
                 return (
                   <tr key={r.id} className="bg-[#f3e2c7] font-bold">
-                    <td colSpan={6} className="border border-[var(--line)] px-1.5 py-1 text-center">{label}</td>
+                    <td colSpan={5} className="border border-[var(--line)] px-1.5 py-1 text-center">{label}</td>
                   </tr>
                 );
               }
@@ -126,17 +104,6 @@ function FullDocPreview({ doc }) {
               return (
                 <tr key={r.id} className={groupRow ? 'font-bold bg-[#f0f4f8]' : ''}>
                   <td className="border border-[var(--line)] px-1 py-0.5 break-words">{label}</td>
-                  <td className="border border-[var(--line)] px-1 py-0.5 text-center break-words">
-                    {r.jenis || (activeDivisi ? (
-                      <select value={activeDivisi || ''} disabled className="input text-[10px] w-full">
-                        <option value="">-- Pilih Divisi --</option>
-                        {r.divisi_options?.map?.((d) => <option key={d} value={d}>{d}</option>)}
-                        {activeDivisi && !r.divisi_options?.includes(activeDivisi) && (
-                          <option value={activeDivisi}>{activeDivisi}</option>
-                        )}
-                      </select>
-                    ) : '-')}
-                  </td>
                   <td className="border border-[var(--line)] px-1.5 py-1 text-right whitespace-nowrap">{fmtNum(r.target)}</td>
                   <td className="border border-[var(--line)] px-1.5 py-1 text-right whitespace-nowrap">{Number(r.target) > 0 ? `${pct.toFixed(0)}%` : ''}</td>
                   <td className="border border-[var(--line)] px-1.5 py-1 whitespace-nowrap">{ket}</td>
@@ -146,7 +113,7 @@ function FullDocPreview({ doc }) {
             })}
             {!golongan.length && (
               <tr>
-                <td colSpan={6} className="border border-[var(--line)] px-1.5 py-2 text-center text-[var(--ink-3)]">Golongan kosong.</td>
+                <td colSpan={5} className="border border-[var(--line)] px-1.5 py-2 text-center text-[var(--ink-3)]">Golongan kosong.</td>
               </tr>
             )}
           </tbody>
@@ -233,20 +200,6 @@ function FullDocPreview({ doc }) {
           </tbody>
         </table>
       </div>
-
-      <div className="border border-[var(--line)] rounded-lg px-4 py-3">
-        <p className="text-center font-bold underline mb-3">KWITANSI</p>
-        <div className="space-y-2">
-          <p><span className="inline-block w-40 text-[var(--ink-3)]">Sudah terima dari :</span> {kw.penerima || 'PT. BINTANG SINAR JAYA'}</p>
-          <p><span className="inline-block w-40 text-[var(--ink-3)]">Jumlah Uang</span> {tujuan}</p>
-          <p><span className="inline-block w-40 text-[var(--ink-3)]">Buat Pembayaran</span> {tujuan}</p>
-          <p><span className="inline-block w-40 text-[var(--ink-3)]">Terbilang Rp.</span> <strong>{Number(effectiveInsentif) !== 0 ? fmtNum(effectiveInsentif) : '-'}</strong></p>
-        </div>
-        <div className="mt-6 text-right">
-          <p className="font-bold uppercase">{doc.salesman || '-'}</p>
-          <p className="text-[var(--ink-3)] text-[11px] uppercase">SALES</p>
-        </div>
-      </div>
     </div>
   );
 }
@@ -317,16 +270,53 @@ function TopFilterBar({
   onReset,
   hasPeriod,
 }) {
+  const [filterOpen, setFilterOpen] = useState(false);
+  const filterRef = useRef(null);
+  const popoverId = useId();
+
+  // Popover tertutup saat klik di luar atau menekan Escape.
+  useEffect(() => {
+    if (!filterOpen) return undefined;
+    const onPointer = (e) => { if (filterRef.current && !filterRef.current.contains(e.target)) setFilterOpen(false); };
+    const onKey = (e) => { if (e.key === 'Escape') setFilterOpen(false); };
+    document.addEventListener('mousedown', onPointer);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onPointer);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [filterOpen]);
+
   const pickStart = useCallback((value) => {
     onPeriodStart(value);
     if (periodEnd && toApiPeriod(value) > toApiPeriod(periodEnd)) onPeriodEnd(value);
   }, [onPeriodStart, onPeriodEnd, periodEnd]);
 
+  const labelOf = (items, id, fallback) => (id ? (items.find((it) => String(it.id) === String(id))?.name || fallback) : fallback);
+  const comboOf = (items, allLabel) => [{ value: allLabel, data: { id: '' } }, ...items.map((it) => ({ value: it.name, hint: it.hint || '', data: it }))];
+  const areaLabel = labelOf(areaOptions, areaId, 'Semua area');
+  const branchLabel = labelOf(branchOptions, branchId, 'Semua cabang');
+  const spvLabel = labelOf(spvOptions, spvId, 'Semua SPV');
+  const salesLabel = labelOf(salesOptions, salesId, 'Semua sales');
+  const divisionLabel = labelOf(divisionOptions, divisionId, 'Semua divisi');
+
+  // Chip filter aktif: hanya tampil di layar lebar supaya toolbar tetap satu baris.
+  const activeChips = [
+    areaId && { key: 'area', label: areaLabel, clear: () => { onArea(''); onBranch(''); onSpv(''); onSales(''); } },
+    branchId && { key: 'cabang', label: branchLabel, clear: () => { onBranch(''); onSpv(''); onSales(''); } },
+    spvId && { key: 'spv', label: spvLabel, clear: () => { onSpv(''); onSales(''); } },
+    salesId && { key: 'sales', label: salesLabel, clear: () => onSales('') },
+    divisionId && { key: 'divisi', label: divisionLabel, clear: () => onDivision('') },
+    periodStart && { key: 'periode-awal', label: `Awal ${periodStart}`, clear: () => onPeriodStart('') },
+    periodEnd && { key: 'periode-akhir', label: `Akhir ${periodEnd}`, clear: () => onPeriodEnd('') },
+  ].filter(Boolean);
+  const activeCount = [areaId, branchId, divisionId, spvId, salesId, periodStart, periodEnd].filter(Boolean).length;
+
   return (
-    <div className="bg-white border border-[var(--line)] rounded-[var(--radius)] p-2.5 shadow-[var(--shadow)]">
-      <div className="flex flex-col gap-2">
-        {/* Search row */}
-        <div className="relative w-full">
+    <div className="bg-white border border-[var(--line)] rounded-[var(--radius)] px-2 py-1 shadow-[var(--shadow)]">
+      <div className="flex items-center gap-2">
+        {/* Search: selalu tampil, mengisi lebar tersisa */}
+        <div className="relative min-w-0 flex-1">
           <label htmlFor="top-search" className="sr-only">Cari dokumen</label>
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[var(--ink-3)]" aria-hidden="true" />
           <Input
@@ -335,95 +325,139 @@ function TopFilterBar({
             placeholder="Cari sales, produk, periode..."
             value={search}
             onChange={(e) => onSearch(e.target.value)}
-            className="h-10 pr-3"
+            className="h-9 pr-3"
             style={{ paddingLeft: 44 }}
             autoComplete="off"
           />
         </div>
 
-        {/* Filter dropdowns row */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-2 items-end">
-          <div>
-            <label htmlFor="top-area" className="block text-[12px] font-medium text-[var(--ink-2)] mb-0.5">Area</label>
-            <Select value={areaId} onValueChange={(v) => { onArea(v); onBranch(''); onSpv(''); onSales(''); }}>
-              <SelectTrigger id="top-area" className="h-10 w-full">
-                <SelectValue placeholder="Semua area">{areaId ? areaOptions.find((a) => String(a.id) === areaId)?.name : 'Semua area'}</SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="">Semua area</SelectItem>
-                {areaOptions.map((a) => <SelectItem key={a.id} value={String(a.id)}>{a.name}</SelectItem>)}
-              </SelectContent>
-            </Select>
+        {/* Chip filter aktif (bonus): hanya di layar lebar agar bar tetap satu baris */}
+        {activeChips.length > 0 && (
+          <div className="hidden 2xl:flex min-w-0 max-w-[38%] items-center gap-1 overflow-hidden" aria-label="Filter aktif">
+            {activeChips.map((c) => (
+              <span key={c.key} className="inline-flex h-6 min-w-0 max-w-[170px] items-center gap-1 rounded-full border border-[var(--line)] bg-[var(--primary-soft)] pl-2 pr-1 text-[11px] font-medium text-[var(--primary)]">
+                <span className="truncate">{c.label}</span>
+                <button type="button" onClick={c.clear} aria-label={`Hapus filter ${c.key}`} className="shrink-0 rounded-full p-0.5 hover:bg-white/80">
+                  <X size={11} aria-hidden="true" />
+                </button>
+              </span>
+            ))}
           </div>
-          <div>
-            <label htmlFor="top-cabang" className="block text-[12px] font-medium text-[var(--ink-2)] mb-0.5">Cabang</label>
-            <Select value={branchId} onValueChange={(v) => { onBranch(v); onSpv(''); onSales(''); }}>
-              <SelectTrigger id="top-cabang" className="h-10 w-full">
-                <SelectValue placeholder="Semua cabang">{branchId ? branchOptions.find((b) => String(b.id) === branchId)?.name : 'Semua cabang'}</SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="">Semua cabang</SelectItem>
-                {branchOptions.map((b) => <SelectItem key={b.id} value={String(b.id)}>{b.name}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          </div>
-          <div>
-            <label htmlFor="top-spv" className="block text-[12px] font-medium text-[var(--ink-2)] mb-0.5">SPV</label>
-            <Select value={spvId} onValueChange={(v) => { onSpv(v); onSales(''); }}>
-              <SelectTrigger id="top-spv" className="h-10 w-full">
-                <SelectValue placeholder="Semua SPV">{spvId ? spvOptions.find((p) => String(p.id) === spvId)?.name : 'Semua SPV'}</SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="">Semua SPV</SelectItem>
-                {spvOptions.map((p) => <SelectItem key={p.id} value={String(p.id)}>{p.name}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          </div>
-          <div>
-            <label htmlFor="top-sales" className="block text-[12px] font-medium text-[var(--ink-2)] mb-0.5">Sales</label>
-            <Select value={salesId} onValueChange={onSales}>
-              <SelectTrigger id="top-sales" className="h-10 w-full">
-                <SelectValue placeholder="Semua sales">{salesId ? salesOptions.find((p) => String(p.id) === salesId)?.name : 'Semua sales'}</SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="">Semua sales</SelectItem>
-                {salesOptions.map((p) => <SelectItem key={p.id} value={String(p.id)}>{p.name}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          </div>
+        )}
+
+        {/* Tombol Filter + popover absolut: tidak mendorong DAFTAR/PRATINJAU */}
+        <div ref={filterRef} className="relative shrink-0">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className={`h-9 gap-1.5 px-3 ${filterOpen ? 'border-[var(--primary)] ring-2 ring-[var(--primary)]/25' : ''}`}
+            aria-expanded={filterOpen}
+            aria-haspopup="dialog"
+            aria-controls={popoverId}
+            onClick={() => setFilterOpen((v) => !v)}
+          >
+            <SlidersHorizontal size={15} aria-hidden="true" />
+            <span>Filter</span>
+            {activeCount > 0 && (
+              <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--primary)] px-1 text-[10px] font-bold leading-none text-white">{activeCount}</span>
+            )}
+          </Button>
+
+          {filterOpen && (
+            <div
+              id={popoverId}
+              role="dialog"
+              aria-label="Filter Dokumen"
+              className="absolute right-0 top-full z-40 mt-2 w-[520px] max-w-[calc(100vw-32px)] rounded-xl border border-[var(--line)] bg-white shadow-[var(--shadow-md)]"
+            >
+              <div className="flex items-center justify-between border-b border-[var(--line)] px-4 py-2.5">
+                <h2 className="text-[13px] font-bold text-[var(--ink)]">Filter Dokumen</h2>
+                <button type="button" onClick={() => setFilterOpen(false)} aria-label="Tutup filter" className="rounded-md p-1 text-[var(--ink-2)] transition-colors hover:bg-[var(--bg)] hover:text-[var(--ink)]">
+                  <X size={16} aria-hidden="true" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2.5 p-4 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="top-area" className="block text-[11.5px] font-medium text-[var(--ink-2)] mb-1">Area</label>
+                  <ComboSelect
+                    id="top-area"
+                    displayValue={areaLabel}
+                    value={areaLabel}
+                    options={comboOf(areaOptions, 'Semua area')}
+                    placeholder="Semua area"
+                    onChange={(_n, _p, opt) => { onArea(String(opt?.data?.id ?? '')); onBranch(''); onSpv(''); onSales(''); }}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="top-cabang" className="block text-[11.5px] font-medium text-[var(--ink-2)] mb-1">Cabang</label>
+                  <ComboSelect
+                    id="top-cabang"
+                    displayValue={branchLabel}
+                    value={branchLabel}
+                    options={comboOf(branchOptions.map((b) => ({ ...b, hint: b.city || '' })), 'Semua cabang')}
+                    placeholder="Semua cabang"
+                    onChange={(_n, _p, opt) => { onBranch(String(opt?.data?.id ?? '')); onSpv(''); onSales(''); }}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="top-spv" className="block text-[11.5px] font-medium text-[var(--ink-2)] mb-1">SPV</label>
+                  <ComboSelect
+                    id="top-spv"
+                    displayValue={spvLabel}
+                    value={spvLabel}
+                    options={comboOf(spvOptions, 'Semua SPV')}
+                    placeholder="Semua SPV"
+                    onChange={(_n, _p, opt) => { onSpv(String(opt?.data?.id ?? '')); onSales(''); }}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="top-sales" className="block text-[11.5px] font-medium text-[var(--ink-2)] mb-1">Sales</label>
+                  <ComboSelect
+                    id="top-sales"
+                    displayValue={salesLabel}
+                    value={salesLabel}
+                    options={comboOf(salesOptions.map((p) => ({ ...p, hint: p.sales_code || '' })), 'Semua sales')}
+                    placeholder="Semua sales"
+                    onChange={(_n, _p, opt) => onSales(String(opt?.data?.id ?? ''))}
+                  />
+                </div>
+                <div>
+                  <span className="block text-[11.5px] font-medium text-[var(--ink-2)] mb-1">Periode Awal</span>
+                  <MonthPicker value={periodStart} onChange={pickStart} placeholder="Pilih bulan awal" />
+                </div>
+                <div>
+                  <span className="block text-[11.5px] font-medium text-[var(--ink-2)] mb-1">Periode Akhir</span>
+                  <MonthPicker value={periodEnd} onChange={onPeriodEnd} placeholder="Pilih bulan akhir" />
+                </div>
+                <div className="sm:col-span-2">
+                  <label htmlFor="top-divisi" className="block text-[11.5px] font-medium text-[var(--ink-2)] mb-1">Divisi</label>
+                  <ComboSelect
+                    id="top-divisi"
+                    displayValue={divisionLabel}
+                    value={divisionLabel}
+                    options={comboOf(divisionOptions, 'Semua divisi')}
+                    placeholder="Semua divisi"
+                    onChange={(_n, _p, opt) => onDivision(String(opt?.data?.id ?? ''))}
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 border-t border-[var(--line)] px-4 py-2.5">
+                <Button type="button" variant="ghost" size="sm" onClick={onReset} className="text-[var(--ink-2)] hover:text-[var(--ink)]">
+                  Hapus semua filter
+                </Button>
+                <Button type="button" size="sm" onClick={() => setFilterOpen(false)}>Selesai</Button>
+              </div>
+            </div>
+          )}
         </div>
 
-        {/* Periode row */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-2 items-end">
-          <div>
-            <span className="block text-[12px] font-medium text-[var(--ink-2)] mb-0.5">Periode Awal</span>
-            <MonthPicker value={periodStart} onChange={pickStart} placeholder="Pilih bulan awal" />
-          </div>
-          <div>
-            <label htmlFor="top-divisi" className="block text-[12px] font-medium text-[var(--ink-2)] mb-0.5">Divisi</label>
-            <Select value={divisionId} onValueChange={onDivision}>
-              <SelectTrigger id="top-divisi" className="h-10 w-full">
-                <SelectValue placeholder="Semua divisi">{divisionId ? divisionOptions.find((d) => String(d.id) === divisionId)?.name : 'Semua divisi'}</SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="">Semua divisi</SelectItem>
-                {divisionOptions.map((d) => <SelectItem key={d.id} value={String(d.id)}>{d.name}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          </div>
-          <div>
-            <span className="block text-[12px] font-medium text-[var(--ink-2)] mb-0.5">Periode Akhir</span>
-            <MonthPicker value={periodEnd} onChange={onPeriodEnd} placeholder="Pilih bulan akhir" />
-          </div>
-        </div>
-
-        {/* Reset button */}
-        {(search || areaId || branchId || divisionId || spvId || salesId || periodStart || periodEnd) && (
-          <div className="pt-1.5 border-t border-[var(--line)] flex justify-end">
-            <Button variant="ghost" size="sm" onClick={onReset} className="text-[var(--ink-2)] hover:text-[var(--ink)]">
-              Hapus semua filter
-            </Button>
-          </div>
+        {(activeCount > 0 || search) && (
+          <Button type="button" variant="ghost" size="sm" onClick={onReset} className="h-9 shrink-0 px-2.5 text-[var(--ink-2)] hover:text-[var(--ink)]">
+            Reset
+          </Button>
         )}
       </div>
     </div>
@@ -533,6 +567,17 @@ function DocumentCard({
   );
 }
 
+const FILTERS_KEY = 'insetif-filters';
+const loadSavedFilters = () => {
+  try { return JSON.parse(window.sessionStorage.getItem(FILTERS_KEY)) || {}; } catch { return {}; }
+};
+const saveFilters = (filters) => {
+  try { window.sessionStorage.setItem(FILTERS_KEY, JSON.stringify(filters)); } catch { /* storage penuh/diblokir: filter tetap jalan di sesi ini */ }
+};
+const clearSavedFilters = () => {
+  try { window.sessionStorage.removeItem(FILTERS_KEY); } catch { /* abaikan */ }
+};
+
 export default function Insetif({
   documents,
   setDocuments,
@@ -552,14 +597,17 @@ export default function Insetif({
   const openDocParam = searchParams.get('openDoc') || '';
 
   // Filter states
-  const [search, setSearch] = useState(nameParam);
-  const [areaId, setAreaId] = useState('');
-  const [branchId, setBranchId] = useState('');
-  const [divisionId, setDivisionId] = useState('');
-  const [spvId, setSpvId] = useState('');
-  const [salesId, setSalesId] = useState('');
-  const [periodStart, setPeriodStart] = useState('');
-  const [periodEnd, setPeriodEnd] = useState('');
+  // Filter bertahan saat pindah halaman (sessionStorage per tab); hanya tombol
+  // Reset yang mengosongkannya. URL ?name= tetap menang bila ada.
+  const [savedFilters] = useState(loadSavedFilters);
+  const [search, setSearch] = useState(savedFilters.search || nameParam);
+  const [areaId, setAreaId] = useState(savedFilters.areaId || '');
+  const [branchId, setBranchId] = useState(savedFilters.branchId || '');
+  const [divisionId, setDivisionId] = useState(savedFilters.divisionId || '');
+  const [spvId, setSpvId] = useState(savedFilters.spvId || '');
+  const [salesId, setSalesId] = useState(savedFilters.salesId || '');
+  const [periodStart, setPeriodStart] = useState(savedFilters.periodStart || '');
+  const [periodEnd, setPeriodEnd] = useState(savedFilters.periodEnd || '');
 
   // UI states
   const [refreshing, setRefreshing] = useState(false);
@@ -581,6 +629,11 @@ export default function Insetif({
   const selectedItemRef = useRef(null);
   const cardRefs = useRef(new Map());
 
+  // Simpan filter tiap berubah agar tidak hilang saat halaman lain dibuka.
+  useEffect(() => {
+    saveFilters({ search, areaId, branchId, divisionId, spvId, salesId, periodStart, periodEnd });
+  }, [search, areaId, branchId, divisionId, spvId, salesId, periodStart, periodEnd]);
+
   // Initialize filters from URL params
   useEffect(() => {
     if (!nameParam || !positions.length) return;
@@ -598,14 +651,24 @@ export default function Insetif({
     }
   }, [nameParam, positions]);
 
-  // Open doc from dashboard
+  // Open doc from dashboard: ambil langsung dari API (daftar dokumen belum tentu termuat),
+  // lalu samakan periode filter dengan periode dokumen ini agar dokumennya tampil di daftar.
   useEffect(() => {
-    if (!openDocParam || !documents.length) return;
-    if (documents.some((d) => String(d.id) === openDocParam)) {
-      setDetailClosed(false);
-      setActiveDocId(openDocParam);
-    }
-  }, [openDocParam, documents]);
+    if (!openDocParam) return undefined;
+    let cancelled = false;
+    getDocument(openDocParam)
+      .then((r) => {
+        if (cancelled) return;
+        const doc = r.document;
+        setDocuments((cur) => (cur.some((d) => String(d.id) === String(doc.id)) ? cur : [doc, ...cur]));
+        setDetailClosed(false);
+        setActiveDocId(Number(openDocParam));
+        setPeriodStart(fromApiPeriod(doc.period) || '');
+        setPeriodEnd(fromApiPeriod(doc.period_end || doc.period) || '');
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [openDocParam, setDocuments]);
 
   // Sidebar width events
   useEffect(() => {
@@ -647,9 +710,11 @@ export default function Insetif({
       ? Number(branchId) === bid
       : !areaId || branchOptions.some((b) => Number(b.id) === bid);
   };
-  const spvOptions = positions.filter((p) => p.position_type === 'SPV' && inScope(p));
+  // Jabatan nonaktif tidak ditawarkan sebagai pilihan SPV/sales (tetap ada di DB
+  // dan dokumen lama tetap tampil lewat positionByName).
+  const spvOptions = positions.filter((p) => p.position_type === 'SPV' && isPositionActive(p) && inScope(p));
   const salesScope = spvId ? childrenOf(positions, Number(spvId)) : positions.filter(inScope);
-  const salesOptions = salesScope.filter((p) => p.position_type === 'SALES');
+  const salesOptions = salesScope.filter((p) => p.position_type === 'SALES' && isPositionActive(p));
 
   const startApi = periodStart ? toApiPeriod(periodStart) : '';
   const endApi = periodEnd ? toApiPeriod(periodEnd) : '';
@@ -730,6 +795,7 @@ export default function Insetif({
   }, [activeDocId]);
 
   const resetFilters = useCallback(() => {
+    clearSavedFilters();
     setSearch(''); setAreaId(''); setBranchId(''); setDivisionId(''); setSpvId(''); setSalesId('');
     setPeriodStart(''); setPeriodEnd('');
     setDetailClosed(true);
@@ -847,7 +913,7 @@ export default function Insetif({
   return (
     <div className="min-h-screen bg-[var(--bg)]">
       {/* ===== DESKTOP LAYOUT ===== */}
-      <div className={`hidden lg:flex lg:flex-col ${activeDocId ? 'lg:h-screen' : 'lg:min-h-screen'}`}>
+      <div className="hidden lg:flex lg:flex-col lg:min-h-screen">
         {/* Page Header + Top Filter Bar */}
         <header className="sticky top-0 z-10 bg-[var(--bg)] border-b border-[var(--line)] px-0 py-2">
           <div className="max-w-full">
@@ -927,7 +993,7 @@ export default function Insetif({
         </header>
 
         {/* Main Content: Sidebar + Detail (Master-Detail) */}
-        <main className={`flex-1 flex min-h-0 ${activeDocId ? 'overflow-hidden' : 'overflow-visible'}`}>
+        <main className="flex-1 flex min-h-0">
           {/* LEFT: Daftar dokumen (full width in List-Only mode, 280px in Master-Detail) */}
           <aside
             className={`flex flex-col bg-white transition-all duration-300 ease-in-out ${
@@ -1005,7 +1071,7 @@ export default function Insetif({
           {/* RIGHT: Detail Panel (only visible when a document is selected) */}
           {activeDocId && (
             <section
-              className="flex-1 flex flex-col min-w-0 bg-white overflow-hidden"
+              className="flex-1 flex flex-col min-w-0 bg-white"
               aria-label="Halaman detail dokumen"
               ref={detailRef}
             >
@@ -1033,7 +1099,7 @@ export default function Insetif({
               </header>
 
                 {/* Detail Content */}
-                <div className="flex-1 overflow-y-auto p-5 lg:p-6">
+                <div className="flex-1 p-5 lg:p-6">
                   <header className="flex items-start gap-4 mb-6">
                     <span className="flex shrink-0 items-center justify-center size-11 rounded-[12px] bg-[var(--primary-soft)] text-[var(--primary)]" aria-hidden="true">
                       <FolderOpen className="size-5.5" />

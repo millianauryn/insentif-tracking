@@ -185,6 +185,10 @@ export const incentiveDocuments = mysqlTable('incentive_documents', {
   index('idx_doc_sales_period').on(t.salesman, t.period),
   index('idx_doc_spv_period').on(t.positionId, t.period, t.periodEnd),
   index('idx_documents_owner').on(t.ownerId),
+  // Satu dokumen per sales/SPV per periode; dicegah di DB, bukan hanya cek aplikasi.
+  uniqueIndex('uq_doc_kind_salesman_period').on(t.docKind, t.salesman, t.period),
+  uniqueIndex('uq_doc_kind_salesman_pos_period').on(t.docKind, t.salesmanPositionId, t.period),
+  uniqueIndex('uq_doc_spv_range').on(t.docKind, t.positionId, t.period, t.periodEnd),
 ]);
 
 export const golonganRows = mysqlTable('golongan_rows', {

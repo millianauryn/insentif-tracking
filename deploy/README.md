@@ -1,110 +1,88 @@
 # Deploy
 
-Production: sajikan `client/dist` sebagai web, Express jalan sebagai API di `:3002`. Dua jalur: **Docker (disarankan)** atau manual (nginx + systemd di bawah).
+Production: satu image Docker berisi API Bun/Elysia sekaligus UI React hasil build, dilayani di port 3012. Database MariaDB 11 jalan sebagai container pendamping lewat `docker-compose.yml` di root repo.
 
-## Docker (disarankan)
+> Catatan: panduan lama untuk stack Express + SQLite di port 3002 sudah pensiun (2026-12-16). Jangan dipakai.
 
-Domain dan path diatur di **satu file `.env`**:
+## Prasyarat
 
-- **Domain** → `DOMAIN=` di `.env` (contoh `incentive.example.com`). DNS A record domain itu harus menunjuk IP server; port 80 + 443 harus terbuka. Caddy (container `web`) ambil sertifikat Let's Encrypt otomatis — tanpa certbot.
-- **Path** → repo di `/srv/incentive`; database produksi di `/srv/incentive/data/incentive.sqlite` (bind mount `./data:/app/data`); file web tidak ada di host (tertanam di image `web`).
-
-```bash
-git clone <repo-url> /srv/incentive
-cd /srv/incentive
-cp .env.example .env         # isi DOMAIN, SUPERADMIN_PASSWORD
-docker compose up -d --build
-```
-
-Verifikasi:
-
-```bash
-curl https://<domain>/api/health     # → {"status":"ok",...}
-docker compose ps                    # api healthy, web running
-```
-
-Operasi harian:
-
-```bash
-docker compose logs -f api           # log API
-docker compose restart api           # restart API
-git pull && docker compose up -d --build   # update
-# backup: salin /srv/incentive/data/incentive.sqlite
-```
-
-Catatan Docker:
-
-- `NODE_ENV=production` dipaksa di `docker-compose.yml` — dev-login mati, cookie `secure` aktif (itu sebabnya HTTPS wajib).
-- `SUPERADMIN_PASSWORD` hanya dipakai saat database pertama dibuat; sesudah itu ganti di aplikasi.
-- Tanpa Docker Desktop/Engine, `docker compose` tidak jalan — pakai jalur manual di bawah.
-
-## Manual (tanpa Docker)
-
-## Posisi di server
-
-```
-/srv/incentive/                    ← clone repo
-/srv/incentive/client/dist/        ← hasil `npm run build`
-/srv/incentive/server/data/incentive.sqlite   ← database (jangan di-commit)
-/etc/incentive-api.env             ← environment variable API
-/etc/nginx/sites-available/incentive         ← dari deploy/nginx.conf
-```
+- Docker Engine + plugin compose di server.
+- Domain menunjuk ke IP server bila memakai HTTPS. Port 80/443 terbuka di firewall untuk reverse proxy.
+- Akses repo di server, misalnya `/srv/insetive`.
 
 ## Langkah
 
-### 1. Clone + build
+### 1. Siapkan repo dan environment
 
 ```bash
-git clone <repo-url> /srv/incentive
-cd /srv/incentive/client && npm ci && npm run build
-cd ../server && npm ci --omit=dev
+git clone <repo-url> /srv/insetive
+cd /srv/insetive
+cp .env.example .env
 ```
 
-### 2. User + environment
+Isi `.env` (semua wajib, tidak ada nilai bawaan di compose):
+
+```
+MARIADB_ROOT_PASSWORD=<password kuat>
+MARIADB_PASSWORD=<password kuat>
+SUPERADMIN_PASSWORD=<password kuat, hanya dipakai saat akun pertama dibuat>
+SUPERADMIN_USERNAME=admin
+COOKIE_SECURE=true
+CLIENT_ORIGIN=https://<domain>
+TRUST_PROXY=true   # hanya bila di belakang reverse proxy internal
+```
+
+`COOKIE_SECURE=true` wajib di HTTPS. Dengan `NODE_ENV=production` cookie sesi dibuat `Secure`; login lewat HTTP polos akan gagal diam-diam.
+
+### 2. Jalankan
 
 ```bash
-useradd --system --home /srv/incentive --shell /usr/sbin/nologin incentive
-chown -R incentive:incentive /srv/incentive/server/data
+docker compose up -d --build
+docker compose ps
+curl http://127.0.0.1:3012/api/health
 ```
 
-Buat `/etc/incentive-api.env` (mode `600`, owner `root`):
+Compose memasang aplikasi hanya di `127.0.0.1:3012`. MariaDB juga hanya loopback (`127.0.0.1:3312`). Jangan membuka port 3012 atau 3312 ke internet.
 
-```
-SUPERADMIN_USERNAME=superadmin
-SUPERADMIN_PASSWORD=<password ≥6 karakter, hanya dipakai saat seed awal>
-CLIENT_ORIGIN=https://incentive.example.com
-PORT=3002
-```
+### 3. HTTPS di depan aplikasi
 
-`SUPERADMIN_PASSWORD` wajib ada saat database pertama dibuat (`server/db.js` menolak start tanpa itu).
-
-### 3. Service API
+Pakai Caddy atau nginx sebagai reverse proxy yang meneruskan domain ke `127.0.0.1:3012`, lalu aktifkan sertifikat (misalnya Let's Encrypt lewat Caddy otomatis, atau certbot untuk nginx). Verifikasi:
 
 ```bash
-cp deploy/incentive-api.service /etc/systemd/system/
-systemctl daemon-reload
-systemctl enable --now incentive-api
-curl http://127.0.0.1:3002/api/health   # → {"status":"ok","service":"incentive-tracking-api"}
+curl https://<domain>/api/health
 ```
 
-### 4. nginx + HTTPS
+Harus menjawab `{"status":"ok",...}`.
+
+### 4. Login pertama
+
+Buka `https://<domain>`, login dengan `SUPERADMIN_USERNAME` dan `SUPERADMIN_PASSWORD` dari `.env`. Ganti password lewat menu akun setelahnya. Login dibatasi 10 percobaan per menit per IP dan username.
+
+## Operasi harian
 
 ```bash
-cp deploy/nginx.conf /etc/nginx/sites-available/incentive
-ln -s /etc/nginx/sites-available/incentive /etc/nginx/sites-enabled/
-nginx -t && systemctl reload nginx
-certbot --nginx -d incentive.example.com
+docker compose logs -f api        # log API
+docker compose restart api        # restart API
+git pull && docker compose up -d --build   # update
 ```
 
-**HTTPS wajib.** Dengan `NODE_ENV=production` cookie session dibuat `secure`, jadi login lewat HTTP polos gagal diam-diam.
+Backup database (jadwalkan harian):
 
-### 5. Verifikasi
+```bash
+docker exec insetive-mariadb mariadb-dump -u root -p"$MARIADB_ROOT_PASSWORD" \
+  --single-transaction --routines --triggers insetive > insetive-backup.sql
+```
 
-Buka `https://incentive.example.com` → login superadmin → `GET /api/health` masih `ok`.
+Restore ke server baru:
+
+```bash
+docker compose up -d mariadb
+docker exec -i insetive-mariadb mariadb -u root -p"$MARIADB_ROOT_PASSWORD" insetive < insetive-backup.sql
+```
 
 ## Catatan
 
-- `NODE_ENV=production` mematikan `/api/auth/dev-login` dan `?__seed=1` (backdoor dev). Unit service sudah mengaturnya.
-- Update: `git pull`, rebuild client, `systemctl restart incentive-api`.
-- Backup: salin `server/data/incentive.sqlite` (idealnya saat service berhenti, atau lewat `sqlite3 ... ".backup"`).
-- Rollback: `git checkout <tag>` lalu rebuild + restart.
+- `NODE_ENV=production` dipaksa di `docker-compose.yml`: dev-login mati.
+- `SUPERADMIN_PASSWORD` hanya dipakai saat database pertama dibuat. Mengubahnya di `.env` setelah itu tidak mengubah password akun yang ada.
+- Data MariaDB tersimpan di volume Docker `insetive-mariadb-data`. Volume tidak ikut pindah bersama kode; pindahkan lewat dump di atas.
+- Rollback: `git checkout <tag>` lalu `docker compose up -d --build`.

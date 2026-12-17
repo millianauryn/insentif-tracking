@@ -61,16 +61,16 @@ const DASHBOARD_ONLY = Object.fromEntries(PAGES.map((p) => [p.key, p.key === 'da
 export function clearPageAccessCache(): void { pageAccessCache.clear(); }
 
 export async function pageAccessForRole(role: string): Promise<Record<PageKey, boolean>> {
-  if (role === 'superadmin') return ALL_PAGES;
+  if (role === 'superadmin') return { ...ALL_PAGES };
   const hit = pageAccessCache.get(role);
-  if (hit && Date.now() - hit.at < PAGE_ACCESS_TTL_MS) return hit.map;
+  if (hit && Date.now() - hit.at < PAGE_ACCESS_TTL_MS) return { ...hit.map };
   const result = await db.execute(sql`SELECT page_key, allowed FROM role_page_access WHERE role = ${role}`);
   const list = result[0] as unknown as { page_key: string; allowed: number }[];
   const map = list.length
     ? Object.fromEntries(PAGES.map((p) => [p.key, list.some((r) => r.page_key === p.key && Number(r.allowed) === 1)])) as Record<PageKey, boolean>
     : DASHBOARD_ONLY;
   pageAccessCache.set(role, { map, at: Date.now() });
-  return map;
+  return { ...map };
 }
 
 export async function requirePage(user: AuthUser, ...keys: PageKey[]): Promise<AuthUser> {

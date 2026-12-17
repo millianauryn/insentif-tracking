@@ -61,6 +61,19 @@ export async function seedDatabase(): Promise<void> {
     }
   }
 
+  // Unique index anti-duplikat dokumen per periode. Gagal (mis. data lama
+  // sudah duplikat) hanya dicatat, startup tetap jalan; cek aplikasi tetap aktif.
+  for (const ddl of [
+    'ALTER TABLE incentive_documents ADD UNIQUE INDEX uq_doc_kind_salesman_period (doc_kind, salesman, period)',
+    'ALTER TABLE incentive_documents ADD UNIQUE INDEX uq_doc_kind_salesman_pos_period (doc_kind, salesman_position_id, period)',
+    'ALTER TABLE incentive_documents ADD UNIQUE INDEX uq_doc_spv_range (doc_kind, position_id, period, period_end)',
+  ]) {
+    try { await db.execute(sql.raw(ddl)); } catch (err: any) {
+      const errno = err?.errno ?? err?.cause?.errno;
+      if (errno !== 1061) console.warn(`[seed] index belum bisa dibuat (${ddl}):`, err?.code || err?.message);
+    }
+  }
+
   for (const name of ['Default', 'Sales', 'SPV', 'BM']) {
     await db.insert(documentFormats).ignore().values({ name, version: '1', active: 1 });
   }

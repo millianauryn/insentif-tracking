@@ -74,7 +74,6 @@ function isSameOrigin(origin: string, request: Request): boolean {
 
 function isAllowedOrigin(origin: string, request: Request): boolean {
   return ALLOWED_ORIGINS.includes(origin)
-    || origin.endsWith('.ts.net')
     || isSameOrigin(origin, request);
 }
 
@@ -177,11 +176,15 @@ function buildApp() {
     })
     .derive(authDerive())
     .post('/api/auth/login', async ({ body, cookie, request }) => {
-      const ip = request.headers.get('x-forwarded-for')?.split(',')[0].trim() || 'local';
-      if (loginRateLimited(ip)) {
+      // X-Forwarded-For hanya dipercaya bila TRUST_PROXY=true (di belakang proxy
+      // internal). Tanpa itu header bisa dipalsukan untuk melewati rate limit.
+      const forwarded = process.env.TRUST_PROXY === 'true' ? request.headers.get('x-forwarded-for')?.split(',')[0].trim() : '';
+      const ip = forwarded || 'direct';
+      const input = (body || {}) as any;
+      const usernameKey = String(input.username || '').toLowerCase();
+      if (loginRateLimited(`${ip}:${usernameKey}`)) {
         throw new ApiError(429, 'AUTH_RATE_LIMITED', 'Too many login attempts, try again in 1 minute');
       }
-      const input = (body || {}) as any;
       const { username, password } = input;
       if (!validateUsername(username) || !validatePassword(password)) {
         throw badRequest('Username must be lowercase and password must contain at least 6 characters');

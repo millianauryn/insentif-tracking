@@ -15,16 +15,30 @@ export function monthNames() {
 // Dynamic: previous, current and next month (generated once at module load)
 export const PERIOD_OPTIONS = [-1, 0, 1].map((off) => currentPeriodLabel(new Date(new Date().getFullYear(), new Date().getMonth() + off, 1)));
 
-// 'Oktober 2026' -> '2026-10' (server contract: YYYY-MM)
-export function toApiPeriod(period) {
-  const match = /^(\w+) (\d{4})$/.exec(period || '');
-  return match && MONTHS[match[1]] ? `${match[2]}-${MONTHS[match[1]]}` : period;
+// Validasi format periode YYYY-MM
+export function isValidApiPeriod(value) {
+  return typeof value === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(value);
 }
 
-// '2026-10' -> 'Oktober 2026' (select display)
+// Validasi format label "Bulan Tahun"
+export function isValidPeriodLabel(value) {
+  return typeof value === 'string' && /^\w+ \d{4}$/.test(value) && MONTHS[value.split(' ')[0]] !== undefined;
+}
+
+// 'Oktober 2026' -> '2026-10' (server contract: YYYY-MM); nilai yang sudah
+// YYYY-MM dilewatkan, input lain dikembalikan apa adanya (null -> '').
+export function toApiPeriod(period) {
+  if (isValidApiPeriod(period)) return period;
+  if (!isValidPeriodLabel(period)) return period ?? '';
+  const match = /^(\w+) (\d{4})$/.exec(period);
+  return match && MONTHS[match[1]] ? `${match[2]}-${MONTHS[match[1]]}` : (period ?? '');
+}
+
+// Converts '2026-10' -> 'Oktober 2026' (select display); nilai yang bukan
+// bentuk API dilewatkan apa adanya (termasuk ''), null/undefined -> ''.
 export function fromApiPeriod(value) {
-  const match = /^(\d{4})-(\d{2})$/.exec(value || '');
-  if (!match) return value || '';
+  if (!isValidApiPeriod(value)) return value ?? '';
+  const match = /^(\d{4})-(\d{2})$/.exec(value);
   const month = Object.keys(MONTHS).find((name) => MONTHS[name] === match[2]);
   return month ? `${month} ${match[1]}` : value;
 }

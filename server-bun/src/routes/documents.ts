@@ -3,7 +3,7 @@ import { sql, type SQL } from 'drizzle-orm';
 import { authDerive, requirePage, requireUser } from '../middleware.ts';
 import { forbidden, notFound, conflict, unprocessable, ApiError } from '../http.ts';
 import { db, resolveSalesmanPositionId } from '../db.ts';
-import { spvScopeError, computeSpvRows, spvCriteriaRows, storeSpvCriteriaRows } from '../spv.ts';
+import { spvScopeError, computeSpvRows, spvCriteriaRows, storeSpvCriteriaRows, parseMoney, safeIncentiveAmount } from '../spv.ts';
 import { docKindPage } from '../pageAccess.ts';
 import type { AuthUser } from '../types.ts';
 
@@ -76,7 +76,9 @@ export function documentsRoutes() {
         if (dup) throw conflict('DUPLICATE_SALES_PERIOD', `Sales ${dup.salesman} sudah menerima insentif pada periode ${dup.period}`);
       }
 
-      const created = await db.transaction(async (tx) => {
+      let created: any;
+      try {
+        created = await db.transaction(async (tx) => {
         const spvRow = isSpv ? await rowX(tx, sql`SELECT name FROM positions WHERE id = ${Number(input.position_id)}`) : null;
         const info = await execX(tx, sql`
           INSERT INTO incentive_documents (owner_id, format_id, division_id, salesman, salesman_position_id, product, period, period_end, doc_kind, position_id, status, wilayah, insentif_total, kwitansi, divisi)
@@ -103,10 +105,15 @@ export function documentsRoutes() {
           );
           await storeSpvCriteriaRows(documentId, spvRows, tx);
         }
-        return await rowX(tx, sql`SELECT * FROM incentive_documents WHERE id = ${documentId}`);
-      });
+          const createdRow = await rowX(tx, sql`SELECT * FROM incentive_documents WHERE id = ${documentId}`);
+          await writeAudit(user.id, 'CREATE', 'incentive_document', documentId, null, documentScalars(createdRow), tx);
+          return createdRow;
+        });
+      } catch (error: any) {
+        if (isDupEntry(error)) throw conflict(isSpv ? 'DUPLICATE_SPV_PERIOD' : 'DUPLICATE_SALES_PERIOD', 'Dokumen untuk periode ini sudah ada.');
+        throw error;
+      }
 
-      await writeAudit(user.id, 'CREATE', 'incentive_document', created.id, null, documentScalars(created));
       set.status = 201;
       return { document: created };
     })
@@ -206,7 +213,7 @@ export function documentsRoutes() {
           const dup = await findDuplicateDoc(nextSalesman, nextPeriod, document.id, await resolveSalesmanPositionId(nextSalesman));
           if (dup) throw conflict('DUPLICATE_SALES_PERIOD', `Sales ${dup.salesman} sudah menerima insentif pada periode ${dup.period}`);
         }
-        await updateDocument(document, input);
+        await updateDocument(document, input, user.id);
         if (document.doc_kind === 'spv' && document.status !== 'Final') {
           const refreshed = await getDocument(document.id);
           const spvRows = await spvCriteriaRows(refreshed, Array.isArray(input.criteria_rows) ? input.criteria_rows : null);
@@ -214,10 +221,10 @@ export function documentsRoutes() {
         }
       } catch (error: any) {
         if (error instanceof ApiError) throw error;
+        if (isDupEntry(error)) throw conflict('DUPLICATE_SALES_PERIOD', 'Dokumen untuk periode ini sudah ada.');
         if (error.message === 'Invalid period' || error.message === 'Invalid Golongan rows') throw unprocessable(error.message);
         throw error;
       }
-      await writeAudit(user.id, 'UPDATE', 'incentive_document', document.id, documentScalars(document), documentScalars(await getDocument(document.id)));
       return { document: await withLiveRows(await getDocument(document.id)) };
     })
     .delete('/:id', async ({ authUser, params }) => {
@@ -240,8 +247,10 @@ export function documentsRoutes() {
       if (!['observer', 'superadmin'].includes(user.role)) throw forbidden('AUTH_FORBIDDEN', 'Cannot finalize this document');
       if (document.status !== 'Draft') throw conflict('DOCUMENT_LOCKED', 'Document is already Final');
       if (document.doc_kind === 'spv') await snapshotSpvRows(document);
-      await exec(sql`UPDATE incentive_documents SET status = 'Final', updated_at = NOW() WHERE id = ${document.id}`);
-      await writeAudit(user.id, 'FINALIZE', 'incentive_document', document.id, documentScalars(document), documentScalars(await getDocument(document.id)));
+      await db.transaction(async (tx) => {
+        await execX(tx, sql`UPDATE incentive_documents SET status = 'Final', updated_at = NOW() WHERE id = ${document.id}`);
+        await writeAudit(user.id, 'FINALIZE', 'incentive_document', document.id, documentScalars(document), documentScalars({ ...document, status: 'Final' }), tx);
+      });
       return { document: await getDocument(document.id) };
     });
 }
@@ -296,7 +305,7 @@ async function snapshotSpvRows(document: any): Promise<void> {
   });
 }
 
-async function updateDocument(document: any, input: any): Promise<void> {
+async function updateDocument(document: any, input: any, actorId?: unknown): Promise<void> {
   const fields: SQL[] = [];
   const col = (name: string, value: unknown) => {
     fields.push(sql`${sql.raw(name)} = ${value}`);
@@ -325,6 +334,10 @@ async function updateDocument(document: any, input: any): Promise<void> {
     }
     if (Array.isArray(input.criteria_rows)) {
       await upsertCriteriaRows(tx, document.id, input.criteria_rows);
+    }
+    if (actorId !== undefined) {
+      const fresh = await rowX(tx, sql`SELECT * FROM incentive_documents WHERE id = ${document.id}`);
+      await writeAudit(actorId, 'UPDATE', 'incentive_document', document.id, documentScalars(document), documentScalars(fresh), tx);
     }
   });
 }
@@ -365,11 +378,14 @@ async function upsertCriteriaRows(tx: Executor, documentId: number, criteria: an
     if (!existingIds.has(Number(r.criteria_id))) continue;
     const target = omzetIds.has(Number(r.criteria_id)) ? 100 : parseMoney(r.target_value);
     const achievement = parseMoney(r.achievement_value);
-    const incentive = parseMoney(r.incentive_amount);
     const pctTarget = target ?? 0;
     const pctAchievement = achievement ?? 0;
     const percentage = pctTarget > 0 ? (pctAchievement / pctTarget) * 100 : 0;
-    const status = pctTarget > 0 && percentage >= 100 ? 'Tercapai' : 'Gugur';
+    const effectivePct = String(r.label || '').trim().toUpperCase() === 'CALL COMPLIANCE'
+      ? (parseMoney(r.percentage_value) ?? percentage)
+      : percentage;
+    const incentive = safeIncentiveAmount(r.label, parseMoney(r.incentive_amount), effectivePct);
+    const status = pctTarget > 0 && effectivePct >= 100 ? 'Tercapai' : 'Gugur';
     await execX(tx, sql`
       UPDATE document_criteria_rows SET target_value = ${target}, achievement_value = ${achievement}, percentage = ${percentage}, percentage_value = ${parseMoney(r.percentage_value)}, status = ${status}, incentive_amount = ${incentive}
       WHERE document_id = ${documentId} AND criteria_id = ${Number(r.criteria_id)}
@@ -377,15 +393,7 @@ async function upsertCriteriaRows(tx: Executor, documentId: number, criteria: an
   }
 }
 
-function parseMoney(value: unknown): number | null {
-  if (value === null || value === undefined || value === '') return null;
-  const s = String(value).trim();
-  if (!/^-?\d+(\.\d+)?$/.test(s)) return null;
-  const n = Number(s);
-  return Number.isFinite(n) ? n : null;
-}
-
-export function isValidPeriod(value: unknown): value is string {
+function isValidPeriod(value: unknown): value is string {
   return typeof value === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(value);
 }
 
@@ -425,7 +433,7 @@ async function findDuplicateSpvDoc(positionId: unknown, period: unknown, periodE
 function encodeNumber(value: unknown): number | null {
   if (value === null || value === undefined || value === '') return null;
   const n = Number(value);
-  return Number.isFinite(n) ? n : null;
+  return Number.isFinite(n) && n >= 0 ? n : null;
 }
 
 function encodeKwitansi(k: any): string | null {
@@ -445,11 +453,15 @@ function decodeKwitansi(value: unknown): any {
   try { return JSON.parse(String(value)); } catch { return null; }
 }
 
-async function writeAudit(actorId: unknown, action: string, entityType: string, entityId: unknown, oldValue: unknown, newValue: unknown): Promise<void> {
-  await exec(sql`
+async function writeAudit(actorId: unknown, action: string, entityType: string, entityId: unknown, oldValue: unknown, newValue: unknown, executor?: Executor): Promise<void> {
+  await execX(executor ?? db, sql`
     INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, old_value, new_value)
     VALUES (${Number(actorId)}, ${action}, ${entityType}, ${Number(entityId)}, ${JSON.stringify(oldValue)}, ${JSON.stringify(newValue)})
   `);
+}
+
+function isDupEntry(error: any): boolean {
+  return error?.errno === 1062 || String(error?.code || '').includes('ER_DUP_ENTRY') || /duplicate entry/i.test(String(error?.sqlMessage || error?.message || ''));
 }
 
 function documentScalars(d: any) {
