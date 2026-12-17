@@ -89,6 +89,32 @@ describe('server Bun + Elysia + MariaDB', () => {
     await run(sql`UPDATE role_page_access SET allowed = 1 WHERE role = 'observer' AND page_key = 'insetif'`);
   });
 
+  it('page_access: superadmin semua, observer terbatas, role lain fail-closed', async () => {
+    const { pageAccessForRole } = await import('./middleware.ts');
+    const all = await pageAccessForRole('superadmin');
+    expect(Object.values(all).every(Boolean)).toBe(true);
+    const obs = await pageAccessForRole('observer');
+    expect(obs.dashboard).toBe(true);
+    expect(obs.documents_sales).toBe(false);
+    const unknown = await pageAccessForRole('kasir');
+    expect(unknown).toEqual({ dashboard: true, insetif: false, documents_sales: false, documents_spv: false, documents_bm: false, master: false });
+  });
+
+  it('requirePage menolak 403 untuk role yang tidak diizinkan', async () => {
+    const { requirePage } = await import('./middleware.ts');
+    await expect(requirePage({ id: 9, username: 'x', role: 'observer' } as any, 'documents_sales')).rejects.toMatchObject({ status: 403 });
+    await expect(requirePage({ id: 9, username: 'x', role: 'observer' } as any, 'dashboard')).resolves.toBeTruthy();
+    await expect(requirePage({ id: 1, username: 'y', role: 'superadmin' } as any, 'master')).resolves.toBeTruthy();
+  });
+
+  it('/auth/me mengirim page_access per role', async () => {
+    const res = await authed('/api/auth/me');
+    expect(res.status).toBe(200);
+    const body = await res.json() as any;
+    expect(body.user.page_access.master).toBe(true);
+    expect(body.user.page_access.dashboard).toBe(true);
+  });
+
   it('menolak akses tanpa sesi', async () => {
     const res = await call('/api/documents');
     expect(res.status).toBe(401);
