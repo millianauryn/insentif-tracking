@@ -159,6 +159,43 @@ describe('server Bun + Elysia + MariaDB', () => {
     clearPageAccessCache();
   });
 
+  it('PUT page-access mengubah matriks dan langsung berlaku', async () => {
+    const put = (body: object) => authed('/api/page-access', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', 'x-csrf-token': csrf },
+      body: JSON.stringify(body),
+    });
+    const { pageAccessForRole } = await import('./middleware.ts');
+
+    expect((await put({ role: 'observer', page_key: 'documents_bm', allowed: true })).status).toBe(200);
+    expect((await pageAccessForRole('observer')).documents_bm).toBe(true);
+
+    expect((await put({ role: 'superadmin', page_key: 'master', allowed: false })).status).toBe(400);
+    expect((await put({ role: 'observer', page_key: 'master', allowed: true })).status).toBe(400);
+    expect((await put({ role: 'kasir', page_key: 'dashboard', allowed: true })).status).toBe(400);
+    expect((await put({ role: 'observer', page_key: 'tidak_ada', allowed: true })).status).toBe(400);
+
+    const get = await authed('/api/page-access');
+    expect(get.status).toBe(200);
+    const body = await get.json() as any;
+    expect(body.pages.length).toBe(6);
+    expect(body.roles).toEqual(['superadmin', 'officer', 'observer']);
+    expect(body.access.observer.documents_bm).toBe(true);
+    expect(body.access.superadmin.master).toBe(true);
+
+    // non-superadmin ditolak
+    const { sql } = await import('drizzle-orm');
+    const { run } = await import('./db.ts');
+    const { hashPassword } = await import('./auth.ts');
+    await run(sql`INSERT INTO users (username, password_hash, role, active) VALUES ('acc_test', ${await hashPassword('rahasia123')}, 'officer', 1)`);
+    const nonSuperLogin = await loginAs('acc_test', 'rahasia123');
+    const denied = await call('/api/page-access', { headers: { cookie: nonSuperLogin.cookie } });
+    expect(denied.status).toBe(403);
+
+    // kembalikan default
+    await put({ role: 'observer', page_key: 'documents_bm', allowed: false });
+  });
+
   it('menolak akses tanpa sesi', async () => {
     const res = await call('/api/documents');
     expect(res.status).toBe(401);

@@ -4,12 +4,12 @@ import { Elysia } from 'elysia';
 import { eq, sql } from 'drizzle-orm';
 import { db, seedDatabase } from './db.ts';
 import { pool } from './database.ts';
-import { sessions, users, userBranches } from './schema.ts';
+import { sessions, users, userBranches, rolePageAccess } from './schema.ts';
 import {
   hashPassword, verifyPassword, createSession, deleteSession, validateUsername,
   validatePassword, isCookieSecure, createCsrfToken,
 } from './auth.ts';
-import { authDerive, criteriaIdsForUser, pageAccessForRole, requireRole, requireUser, tokenHash } from './middleware.ts';
+import { authDerive, clearPageAccessCache, criteriaIdsForUser, pageAccessForRole, requireRole, requireUser, tokenHash } from './middleware.ts';
 import { ApiError, badRequest, conflict, errorBody, forbidden, unauthorized } from './http.ts';
 import { loginRateLimited } from './rate-limit.ts';
 import { usersRoutes } from './routes/users.ts';
@@ -20,6 +20,7 @@ import { criteriaRoutes } from './routes/criteria.ts';
 import { documentsRoutes } from './routes/documents.ts';
 import { exportRoutes } from './routes/export.ts';
 import { devAuthRoutes } from './routes/dev-auth.ts';
+import { PAGES, ROLES } from './pageAccess.ts';
 import type { CookieJar } from './types.ts';
 
 // .env server ini menang atas PORT global shell (mesin ini punya PORT=3003 untuk app lain).
@@ -281,6 +282,27 @@ function buildApp() {
     })
     .get('/api/protected', ({ authUser }) => ({ message: 'Protected data', user: requireUser(authUser) }))
     .get('/api/admin', ({ authUser }) => ({ message: 'Super admin area', user: requireRole(requireUser(authUser), 'superadmin') }))
+    .get('/api/page-access', async ({ authUser }) => {
+      requireRole(requireUser(authUser), 'superadmin');
+      const access: Record<string, Record<string, boolean>> = {};
+      for (const role of ROLES) access[role] = await pageAccessForRole(role);
+      return { pages: PAGES, roles: ROLES, access };
+    })
+    .put('/api/page-access', async ({ authUser, body }) => {
+      requireRole(requireUser(authUser), 'superadmin');
+      const input = (body || {}) as any;
+      const role = String(input.role || '');
+      const pageKey = String(input.page_key || '');
+      if (!(ROLES as readonly string[]).includes(role)) throw badRequest('Role tidak dikenal');
+      if (!PAGES.some((p) => p.key === pageKey)) throw badRequest('Halaman tidak dikenal');
+      if (role === 'superadmin') throw badRequest('Akses superadmin terkunci');
+      if (pageKey === 'master') throw badRequest('Data Master hanya untuk superadmin');
+      const allowed = input.allowed ? 1 : 0;
+      await db.insert(rolePageAccess).values({ role, pageKey, allowed })
+        .onDuplicateKeyUpdate({ set: { allowed } });
+      clearPageAccessCache();
+      return { role, page_key: pageKey, allowed: !!allowed };
+    })
     .use(usersRoutes())
     .use(positionsRoutes())
     .use(masterDataRoutes())
