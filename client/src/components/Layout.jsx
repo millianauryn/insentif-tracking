@@ -18,7 +18,7 @@ import {
   EyeOff,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { canOpenPage } from '../access';
+import { canOpenPage, firstOpenPage, PAGE_ORDER } from '../access';
 import Avatar from './Avatar';
 import UserMenu from './UserMenu';
 import pbgLogo from '../assets/logo-pbg.png';
@@ -217,12 +217,23 @@ export default function Layout({ title, breadcrumb = [], actions, children }) {
   const [changePwdError, setChangePwdError] = useState('');
   const [changePwdSuccess, setChangePwdSuccess] = useState('');
   const location = useLocation();
+  const navigate = useNavigate();
 
   useEffect(() => setOpen(false), [location.pathname, location.search]);
 
   // Segarkan hak akses tiap pindah halaman: perubahan matriks langsung terlihat
   // tanpa logout. Satu request ringan, hasilnya menggantikan user di context.
   useEffect(() => { refreshUser?.(); }, [location.pathname]);
+
+  // Jaga route sesuai matriks halaman: role tanpa akses diarahkan ke halaman
+  // pertama yang boleh dibuka, atau layar tanpa akses.
+  useEffect(() => {
+    if (!user) return;
+    const current = PAGE_ORDER.find((p) => location.pathname === p.path || location.pathname.startsWith(`${p.path}/`));
+    if (!current || canOpenPage(user, current.key)) return;
+    const first = firstOpenPage(user);
+    navigate(first ? first.path : '/no-access', { replace: true });
+  }, [location.pathname, user]);
 
   useEffect(() => {
     const collapse = () => setCollapsed(true);

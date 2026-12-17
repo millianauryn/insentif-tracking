@@ -1,22 +1,22 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { Routes, Route, Navigate, useNavigate } from 'react-router-dom';
 import { useAuth } from './context/AuthContext';
 import { useToast } from './components/Toast';
-import { lazy } from 'react';
 import Layout from './components/Layout';
 import Login from './pages/Login';
 import { listUsers, listCriteria, listDocumentFormats, listDocuments, listMasterData, listPositions, errMsg, createDocument, updateDocument, deleteDocument, getDocument } from './api';
 import { toApiPeriod, fromApiPeriod, currentPeriodLabel } from './lib/period';
-import { canManageAdmin } from './access';
-import { useDocumentState } from './hooks/useDocumentState';
+import { canManageAdmin, firstOpenPage } from './access';
+import NoAccess from './components/NoAccess';
+import { useDocumentState, defaultCriteriaRows } from './hooks/useDocumentState';
 import { useMasterDataState } from './hooks/useMasterDataState';
+import './App.css';
 
 const Dashboard = lazy(() => import('./pages/Dashboard'));
 const Insetif = lazy(() => import('./pages/Insetif'));
 const Documents = lazy(() => import('./pages/Documents'));
 const SpvDocument = lazy(() => import('./pages/SpvDocument'));
 const Master = lazy(() => import('./pages/Master'));
-const AglisSync = lazy(() => import('./pages/AglisSync'));
 
 const INITIAL_SALES = {
   name: '', region: '', product: '', branch: 'Cabang Jakarta Selatan', divisi: '',
@@ -24,18 +24,15 @@ const INITIAL_SALES = {
 
 // Baris default: satu brand, TOTAL DIVISI, dan TOTAL sudah ada di bawah.
 const defaultGolonganRows = () => [
-  { label: '', target: 100, achievement: '', type: 'brand', isGroup: false },
-  { label: 'TOTAL DIVISI', target: '', achievement: '', type: 'total-divisi', isGroup: true, divisi: '' },
-  { label: 'TOTAL', target: '', achievement: '', type: 'total', isGroup: true },
+  { id: 'r-default-1', label: '', target: 100, achievement: '', type: 'brand', isGroup: false },
+  { id: 'r-default-2', label: 'TOTAL DIVISI', target: '', achievement: '', type: 'total-divisi', isGroup: true, divisi: '' },
+  { id: 'r-default-3', label: 'TOTAL', target: '', achievement: '', type: 'total', isGroup: true },
 ];
 
 function App() {
-  const { user, loading: authLoading } = useAuth();
+  const { user, loading: authLoading, logout } = useAuth();
   const toast = useToast();
   const navigate = useNavigate();
-
-  // Periode dokumen default = bulan ini
-  const [period, setPeriod] = useState(currentPeriodLabel());
 
   // --- Document state from hook ---
   const {
@@ -47,6 +44,7 @@ function App() {
     documentFormatId, setDocumentFormatId,
     documents, setDocuments,
     spvTargetId, setSpvTargetId,
+    period, setPeriod,
     documentStatus, setDocumentStatus,
     saved, setSaved,
     saving, setSaving,
@@ -184,7 +182,7 @@ function App() {
               percentage_value: row.percentage_value ?? '',
               incentive_amount: row.incentive_amount ?? '',
             }))
-          : criteria.map((c) => ({ criteria_id: c.id, label: c.label, target_value: c.label === 'TOTAL OMZET' ? '100' : '', achievement_value: '', percentage_value: '', incentive_amount: '' }))
+          : criteria.length ? criteria.map((c) => ({ criteria_id: c.id, label: c.label, target_value: c.label === 'TOTAL OMZET' ? '100' : '', achievement_value: '', percentage_value: '', incentive_amount: '' })) : defaultCriteriaRows()
       );
       setSales({ ...INITIAL_SALES, name: full.salesman || '', product: full.product || '', region: full.wilayah || '', divisi: full.divisi || '' });
       setPeriod(fromApiPeriod(full.period));
@@ -206,7 +204,7 @@ function App() {
     setDocumentId(null);
     setDocumentStatus('');
     setGolonganRows(defaultGolonganRows());
-    setCriteriaRows(criteria.map((c) => ({ criteria_id: c.id, label: c.label, target_value: c.label === 'TOTAL OMZET' ? '100' : '', achievement_value: '', percentage_value: '', incentive_amount: '' })));
+    setCriteriaRows(criteria.length ? criteria.map((c) => ({ criteria_id: c.id, label: c.label, target_value: c.label === 'TOTAL OMZET' ? '100' : '', achievement_value: '', percentage_value: '', incentive_amount: '' })) : defaultCriteriaRows());
     setSales(INITIAL_SALES);
     setPeriod(currentPeriodLabel());
     setInsentifTotal(null);
@@ -216,59 +214,56 @@ function App() {
 
   // --- Render document type components ---
   const renderDocuments = (type) => (type === 'sales'
-    ? <Layout breadcrumb={['Dokumen', 'Sales']}>
-        <Suspense fallback={<div role="status">Memuat…</div>}>
-          <Documents
-            docType="sales"
-            user={user}
-            documents={documents}
-            onRefresh={listDocuments}
-            setDocuments={setDocuments}
-            onCreate={saveDraft}
-            onUpdate={updateDraft}
-            onLoad={loadDocument}
-            onCancel={cancelEdit}
-            onDelete={removeDocument}
-            documentId={documentId}
-            golonganRows={golonganRows}
-            updateGolonganRow={updateGolonganRow}
-            removeGolonganRow={removeGolonganRow}
-            addGolonganRow={addGolonganRow}
-            reorderGolonganRow={reorderGolonganRow}
-            criteria={criteria}
-            criteriaRows={criteriaRows}
-            updateCriteriaRow={updateCriteriaRow}
-            updateSales={updateSales}
-            sales={sales}
-            period={period => setPeriod(period)}
-            setPeriod={setPeriod}
-            kwitansi={kwitansi}
-            setKwitansi={setKwitansi}
-            insentifTotal={insentifTotal}
-            setInsentifTotal={setInsentifTotal}
-            documentStatus={documentStatus}
-            saved={saved}
-            salesDivisi={sales.divisi}
-            setSalesDivisi={(v) => updateSales('divisi', v)}
-            masterData={{ divisions: adminData?.masterData?.divisions, principals: adminData?.masterData?.principals, brands: adminData?.masterData?.brands, regions: adminData?.masterData?.regions, branches: adminData?.masterData?.branches }}
-            positions={positions}
-          />
-        </Suspense>
-      </Layout>
+    ? <Suspense fallback={<div role="status">Memuat…</div>}>
+        <Documents
+          docType="sales"
+          user={user}
+          documents={documents}
+          onRefresh={listDocuments}
+          setDocuments={setDocuments}
+          onCreate={saveDraft}
+          onUpdate={updateDraft}
+          onLoad={loadDocument}
+          onCancel={cancelEdit}
+          onDelete={removeDocument}
+          documentId={documentId}
+          golonganRows={golonganRows}
+          updateGolonganRow={updateGolonganRow}
+          removeGolonganRow={removeGolonganRow}
+          addGolonganRow={addGolonganRow}
+          reorderGolonganRow={reorderGolonganRow}
+          criteria={criteria}
+          criteriaRows={criteriaRows}
+          updateCriteriaRow={updateCriteriaRow}
+          updateSales={updateSales}
+          sales={sales}
+          period={period}
+          setPeriod={setPeriod}
+          kwitansi={kwitansi}
+          setKwitansi={setKwitansi}
+          insentifTotal={insentifTotal}
+          setInsentifTotal={setInsentifTotal}
+          documentStatus={documentStatus}
+          saved={saved}
+          salesDivisi={sales.divisi}
+          setSalesDivisi={(v) => updateSales('divisi', v)}
+          masterData={{ divisions: adminData?.masterData?.divisions, principals: adminData?.masterData?.principals, brands: adminData?.masterData?.brands, regions: adminData?.masterData?.regions, branches: adminData?.masterData?.branches }}
+          positions={positions}
+        />
+      </Suspense>
     : type === 'bm'
-    ? <Layout breadcrumb={['Dokumen', 'BM']}>
-        <Suspense fallback={<div role="status">Memuat…</div>}>
-          <Documents
-            docType="bm"
-            user={user}
-            documents={documents}
-            onRefresh={listDocuments}
-            setDocuments={setDocuments}
-            onCreate={saveDraft}
-            onUpdate={updateDraft}
-            onLoad={loadDocument}
-            onCancel={cancelEdit}
-            onDelete={removeDocument}
+    ? <Suspense fallback={<div role="status">Memuat…</div>}>
+        <Documents
+          docType="bm"
+          user={user}
+          documents={documents}
+          onRefresh={listDocuments}
+          setDocuments={setDocuments}
+          onCreate={saveDraft}
+          onUpdate={updateDraft}
+          onLoad={loadDocument}
+          onCancel={cancelEdit}
+          onDelete={removeDocument}
             documentId={documentId}
             golonganRows={golonganRows}
             updateGolonganRow={updateGolonganRow}
@@ -280,7 +275,7 @@ function App() {
             updateCriteriaRow={updateCriteriaRow}
             updateSales={updateSales}
             sales={sales}
-            period={period => setPeriod(period)}
+            period={period}
             setPeriod={setPeriod}
             kwitansi={kwitansi}
             setKwitansi={setKwitansi}
@@ -294,7 +289,6 @@ function App() {
             positions={positions}
           />
         </Suspense>
-      </Layout>
     : null);
 
   if (authLoading) return <div role="status">Memuat sesi...</div>;
@@ -313,7 +307,7 @@ function App() {
                 user={user}
                 positions={positions}
                 masterData={adminData?.masterData}
-                period={(p) => setPeriod(p)}
+                period={period}
                 onNewDoc={() => { setDocumentId(null); navigate('/documents'); }}
               />
             </Suspense>
@@ -379,15 +373,15 @@ function App() {
               <Master data={adminData} onRefresh={reloadMasterData} user={user} />
             </Suspense>
           </Layout>
+        ) : user ? (
+          <Navigate to={firstOpenPage(user)?.path || '/no-access'} replace={true} />
         ) : <Navigate to="/login" replace={true} />}
       />
-      <Route path="/master/aglis" element={user && canManageAdmin(user) ? (
-        <Layout title="Sinkron AGLiS" breadcrumb={['Data Master', 'Sinkron AGLiS']}>
-          <Suspense fallback={<div role="status">Memuat…</div>}>
-            <AglisSync />
-          </Suspense>
-        </Layout>
-      ) : <Navigate to="/login" replace={true} />}
+      <Route
+        path="/no-access"
+        element={user ? (
+          <NoAccess onLogout={async () => { await logout(); navigate('/login'); }} />
+        ) : <Navigate to="/login" replace={true} />}
       />
     </Routes>
   );
