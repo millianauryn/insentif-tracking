@@ -18,6 +18,17 @@ const authed = (pathname: string, init: RequestInit = {}) => call(pathname, {
   headers: { ...(init.headers || {}), cookie: cookies },
 });
 
+// Login user uji dan kembalikan cookie + CSRF-nya.
+async function loginAs(username: string, password: string) {
+  const res = await call('/api/auth/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ username, password }),
+  });
+  const jar = res.headers.getSetCookie().map((c: string) => c.split(';')[0]).join('; ');
+  return { status: res.status, cookie: jar, csrf: /csrf_token=([^;]+)/.exec(jar)?.[1] || '' };
+}
+
 beforeAll(async () => {
   const root = await mysql.createConnection(BASE);
   await root.query(`DROP DATABASE IF EXISTS \`${TEST_DB}\``);
@@ -113,6 +124,39 @@ describe('server Bun + Elysia + MariaDB', () => {
     const body = await res.json() as any;
     expect(body.user.page_access.master).toBe(true);
     expect(body.user.page_access.dashboard).toBe(true);
+  });
+
+  it('guard halaman pada endpoint dokumen: baca dan tulis', async () => {
+    const { sql } = await import('drizzle-orm');
+    const { run } = await import('./db.ts');
+    const { hashPassword } = await import('./auth.ts');
+    const { clearPageAccessCache } = await import('./middleware.ts');
+    const hash = await hashPassword('rahasia123');
+    await run(sql`INSERT INTO users (username, password_hash, role, active) VALUES ('off_test', ${hash}, 'officer', 1)`);
+    const off = await loginAs('off_test', 'rahasia123');
+    expect(off.status).toBe(200);
+
+    const list = () => call('/api/documents', { headers: { cookie: off.cookie } });
+    const post = () => call('/api/documents', {
+      method: 'POST',
+      headers: { cookie: off.cookie, 'content-type': 'application/json', 'x-csrf-token': off.csrf },
+      body: JSON.stringify({ doc_kind: 'sales', period: '2026-01', salesman: 'NOBODY' }),
+    });
+
+    expect((await list()).status).toBe(200);
+    await run(sql`UPDATE role_page_access SET allowed = 0 WHERE role = 'officer' AND page_key IN ('dashboard', 'insetif', 'documents_sales', 'documents_spv', 'documents_bm')`);
+    clearPageAccessCache();
+    expect((await list()).status).toBe(403);
+    await run(sql`UPDATE role_page_access SET allowed = 1 WHERE role = 'officer' AND page_key IN ('dashboard', 'insetif', 'documents_sales', 'documents_spv', 'documents_bm')`);
+    clearPageAccessCache();
+    expect((await list()).status).toBe(200);
+
+    expect((await post()).status).toBe(422); // guard lolos, validasi format_id gagal
+    await run(sql`UPDATE role_page_access SET allowed = 0 WHERE role = 'officer' AND page_key = 'documents_sales'`);
+    clearPageAccessCache();
+    expect((await post()).status).toBe(403);
+    await run(sql`UPDATE role_page_access SET allowed = 1 WHERE role = 'officer' AND page_key = 'documents_sales'`);
+    clearPageAccessCache();
   });
 
   it('menolak akses tanpa sesi', async () => {
