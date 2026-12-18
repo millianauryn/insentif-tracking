@@ -2,7 +2,6 @@ import { useEffect, useId, useMemo, useState, useRef, useCallback } from 'react'
 import { useSearchParams } from 'react-router-dom';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
-import { Badge } from '../components/ui/badge';
 import { useToast } from '../components/Toast';
 import { useAuth } from '../context/AuthContext';
 import { toApiPeriod, fromApiPeriod } from '../lib/period';
@@ -15,7 +14,7 @@ import MonthPicker from '../components/MonthPicker';
 import ComboSelect from '../components/ComboSelect';
 import { downloadExcel, errMsg, getDocument, getDocumentHistory } from '../api';
 import ListPager from '../components/ListPager';
-import { Search, ChevronLeft, ChevronRight, Plus, Loader2, FolderOpen, RotateCcw, Download, SlidersHorizontal, X } from 'lucide-react';
+import { Search, ChevronLeft, ChevronRight, Plus, Loader2, FolderOpen, RotateCcw, Download, SlidersHorizontal, X, Calendar, MapPin, Package } from 'lucide-react';
 
 const parseMoney = (v) => { if (!v && v !== 0) return null; const n = Number(v); return Number.isFinite(n) ? n : null; };
 const pctOf = (a, t) => (Number(t) > 0 ? (Number(a) / Number(t)) * 100 : 0);
@@ -245,16 +244,29 @@ function HistoryBlock({ data, loading, showTitle = true }) {
 const childrenOf = (positions, id) => positions.filter((p) => p.parent_position_id === id);
 const parentOf = (positions, p) => positions.find((x) => x.id === p.parent_position_id);
 
-function makeBadge(status) {
-  if (String(status).toLowerCase() === 'final') {
-    return (
-      <Badge variant="outline" className="bg-blue-50 text-blue-700 border-blue-200 gap-1.5 px-2 py-0.5">
-        <span className="w-1.5 h-1.5 rounded-full bg-blue-700" aria-hidden="true" />
-        Final
-      </Badge>
-    );
-  }
-  return null;
+// Pill jenis dokumen (SALES/SPV/BM) untuk kartu sidebar dan header detail.
+function RolePill({ label }) {
+  const cls = label === 'SPV'
+    ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+    : label === 'BM'
+      ? 'border-blue-200 bg-blue-50 text-blue-700'
+      : 'border-amber-200 bg-amber-50 text-amber-700';
+  return (
+    <span className={`shrink-0 rounded border px-1.5 py-px text-[9.5px] font-bold uppercase tracking-wide ${cls}`}>
+      {label}
+    </span>
+  );
+}
+
+// Dua huruf avatar dari nama sales, abaikan kata numerik ("SALES DUMMY 1" -> "SD").
+function initialsOf(name) {
+  const words = String(name || '')
+    .split(/\s+/)
+    .map((w) => w.replace(/^[^A-Za-z]+|[^A-Za-z]+$/g, ''))
+    .filter((w) => /[A-Za-z]/.test(w));
+  if (!words.length) return '?';
+  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+  return (words[0][0] + words[1][0]).toUpperCase();
 }
 
 function TopFilterBar({
@@ -508,19 +520,19 @@ function DocumentCard({
     <div
       ref={ref}
       role="listitem"
-      className={`group relative flex flex-col ${compact ? 'px-3 py-2' : 'p-3'} cursor-pointer transition-all duration-200 border-b border-[var(--line)] last:border-b-0 ${
+      className={`group relative flex flex-col gap-1 rounded-md border border-transparent border-l-[3px] px-2.5 py-2 cursor-pointer transition-colors ${
         isSelected
-          ? 'bg-[var(--primary-soft)] ring-inset ring-2 ring-[var(--primary)] shadow-[var(--shadow-sm)]'
-          : 'hover:bg-[var(--bg)]'
+          ? 'border-l-[var(--primary)] bg-[var(--primary-soft)]'
+          : 'border-l-transparent hover:bg-[var(--bg)]'
       }`}
       onClick={onClick}
       onKeyDown={onKeyDown}
       tabIndex={0}
       aria-current={isSelected ? 'true' : undefined}
-      aria-label={`Buka dokumen ${doc.salesman || 'Tanpa nama sales'}, periode ${docPeriodLabel(doc)}, status ${String(doc.status).toLowerCase() === 'final' ? 'Final' : 'Draft'}`}
+      aria-label={`Buka dokumen ${doc.salesman || 'Tanpa nama sales'}, periode ${docPeriodLabel(doc)}`}
     >
-      {/* Baris 1: Checkbox hanya saat mode export + nama lengkap */}
-      <div className="flex items-start gap-2">
+      {/* Baris 1: nama sales kiri, periode kanan */}
+      <div className="flex items-center gap-2">
         {exportMode && (
           <input
             type="checkbox"
@@ -529,39 +541,36 @@ function DocumentCard({
             onClick={(e) => e.stopPropagation()}
             onKeyDown={(e) => e.stopPropagation()}
             style={{ width: 14, height: 14, minHeight: 0, padding: 0 }}
-            className="mt-0.5 shrink-0 accent-[var(--primary)]"
+            className="shrink-0 accent-[var(--primary)]"
             aria-label={`Pilih ${doc.salesman || 'dokumen'} untuk diekspor`}
           />
         )}
-        <p className="min-w-0 flex-1 font-medium text-[13px] leading-[1.3] text-[var(--ink)] group-hover:text-[var(--primary)] transition-colors truncate">
+        <p className="min-w-0 flex-1 truncate text-[12.5px] font-bold leading-tight text-[var(--ink)] group-hover:text-[var(--primary)] transition-colors">
           {doc.salesman || 'Tanpa nama sales'}
         </p>
+        <span className="shrink-0 whitespace-nowrap text-[10.5px] text-[var(--ink-3)]">{docPeriodLabel(doc)}</span>
       </div>
 
-      {/* Baris 2: Periode */}
-      <p className={`${compact ? 'mt-0.5' : 'mt-1'} text-[12px] text-[var(--ink-2)] whitespace-nowrap truncate`}>
-        {docPeriodLabel(doc)}
-      </p>
+      {/* Baris 2: pill role + divisi + wilayah */}
+      <div className="flex min-w-0 items-center gap-1.5 text-[10.5px] text-[var(--ink-2)]">
+        <RolePill label={posType || (doc.doc_kind === 'spv' ? 'SPV' : 'SALES')} />
+        {division && <span className="truncate">{division}</span>}
+        {division && doc.wilayah && <span aria-hidden="true">·</span>}
+        {doc.wilayah && <span className="truncate">{doc.wilayah}</span>}
+      </div>
 
-      {/* Baris 3: Badge role/produk kiri, status kanan */}
-      <div className={`${compact ? 'mt-1' : 'mt-1.5'} flex items-center justify-between gap-2`}>
-        <div className="flex items-center gap-1.5 flex-1 min-w-0">
-          {posType ? (
-            <span className={`shrink-0 text-[10px] font-bold uppercase px-1.5 py-0.5 rounded ${
-              posType === 'BM' ? 'bg-blue-100 text-blue-700' :
-              posType === 'SPV' ? 'bg-emerald-100 text-emerald-700' :
-              'bg-amber-100 text-amber-700'
-            }`}>
-              {posType}
-            </span>
-          ) : null}
-          {division && (
-            <span className="shrink-0 text-[10px] text-[var(--ink-2)] truncate max-w-[140px]">
-              {division}
-            </span>
-          )}
-        </div>
-        <div className="shrink-0">{makeBadge(doc.status)}</div>
+      {/* Baris 3: produk kiri, total insentif kanan */}
+      <div className="flex items-center justify-between gap-2">
+        <span className="inline-flex min-w-0 max-w-[58%] items-center gap-1 rounded border border-[var(--line)] bg-[var(--bg)] px-1.5 py-px text-[10px] font-semibold text-[var(--ink-2)]">
+          <Package size={11} className="shrink-0" aria-hidden="true" />
+          <span className="truncate">{doc.product || '-'}</span>
+        </span>
+        <span className="shrink-0 whitespace-nowrap">
+          <span className="mr-1 text-[9.5px] font-medium text-[var(--ink-3)]">Insentif</span>
+          <span className="text-[12px] font-bold tabular-nums text-[var(--primary)]">
+            {doc.insentif_total != null ? `Rp ${fmtNum(doc.insentif_total)}` : '-'}
+          </span>
+        </span>
       </div>
     </div>
   );
@@ -1014,7 +1023,7 @@ export default function Insetif({
 
             <div className={`p-0 ${activeDocId ? 'flex-1 overflow-y-auto' : ''}`} ref={listRef}>
               {visibleDocs.length > 0 ? (
-                <div className="flex flex-col" id="docList" aria-label="Daftar dokumen tersimpan" role="list">
+                <div className="flex flex-col gap-1.5 p-2" id="docList" aria-label="Daftar dokumen tersimpan" role="list">
                   {paginatedDocs.map((doc, idx) => {
                     const isSelected = doc.id === activeDocId;
                     return (
@@ -1100,27 +1109,36 @@ export default function Insetif({
 
                 {/* Detail Content */}
                 <div className="flex-1 p-5 lg:p-6">
-                  <header className="flex items-start gap-4 mb-6">
-                    <span className="flex shrink-0 items-center justify-center size-11 rounded-[12px] bg-[var(--primary-soft)] text-[var(--primary)]" aria-hidden="true">
-                      <FolderOpen className="size-5.5" />
+                  <header className="flex items-center gap-3 py-2.5 mb-4">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--primary)]/30 bg-[var(--primary-soft)] text-[12px] font-bold text-[var(--primary)]" aria-hidden="true">
+                      {initialsOf(activeDoc.salesman)}
                     </span>
                     <div className="flex-1 min-w-0">
-                      <p className="text-[11.5px] font-semibold tracking-[0.05em] uppercase text-[var(--ink-3)]">
-                        {activeDoc.doc_kind === 'spv' ? 'Rekap Insentif SPV' : 'Dokumen penjualan'}
+                      <div className="flex items-center gap-2">
+                        <h2 id="detailHeading" className="min-w-0 truncate text-[17px] font-bold tracking-[-0.01em] leading-tight text-[var(--ink)]">
+                          {activeDoc.salesman || 'Tanpa nama sales'}
+                        </h2>
+                        <RolePill label={activeDoc.doc_kind === 'spv' ? 'SPV' : 'SALES'} />
+                      </div>
+                      <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11.5px] text-[var(--ink-2)]">
+                        <span className="inline-flex items-center gap-1">
+                          <Calendar size={12} aria-hidden="true" />{docPeriodLabel(activeDoc)}
+                        </span>
+                        {activeDoc.wilayah && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="inline-flex items-center gap-1">
+                              <MapPin size={12} aria-hidden="true" />{activeDoc.wilayah}
+                            </span>
+                          </>
+                        )}
+                        {(activeDoc.divisi || (activeDoc.division_id ? divisionNameById.get(String(activeDoc.division_id)) : '')) && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>{activeDoc.divisi || divisionNameById.get(String(activeDoc.division_id))}</span>
+                          </>
+                        )}
                       </p>
-                      <h2 id="detailHeading" className="mt-1 text-[clamp(20px,2.4vw,24px)] font-bold tracking-[-0.02em] leading-[1.25] overflow-wrap-anywhere">
-                        {activeDoc.salesman || 'Tanpa nama sales'}
-                      </h2>
-                      <p className="mt-1 text-[13px] text-[var(--ink-2)]">{docPeriodLabel(activeDoc)}</p>
-                    </div>
-                    <div className="flex-shrink-0 mt-1 flex flex-col items-end gap-1.5">
-                      {activeDoc.doc_kind === 'spv' && (
-                        <Badge variant="outline" className="bg-emerald-50 text-emerald-700 border-emerald-200 gap-1.5 px-2 py-0.5">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-700" aria-hidden="true" />
-                          SPV
-                        </Badge>
-                      )}
-                      {makeBadge(activeDoc.status)}
                     </div>
                   </header>
 
@@ -1304,52 +1322,57 @@ export default function Insetif({
                   const isSelected = doc.id === activeDocId;
                   const pos = positionByName.get(doc.salesman);
                   const posType = doc.doc_kind === 'spv' ? 'SPV' : (pos?.position_type || '');
+                  const division = doc.divisi || (doc.division_id ? divisionNameById.get(String(doc.division_id)) : '') || '';
                   return (
                     <article
                       key={doc.id}
                       role="listitem"
-                      className={`relative flex flex-col p-3 bg-white border border-[var(--line)] rounded-[var(--radius)] transition-all duration-200 cursor-pointer ${
+                      className={`relative flex flex-col gap-1 rounded-md border border-[var(--line)] border-l-[3px] px-2.5 py-2 bg-white transition-colors cursor-pointer ${
                         isSelected
-                          ? 'ring-2 ring-[var(--primary)] shadow-[var(--shadow-md)] bg-[var(--primary-soft)]'
-                          : 'hover:ring-[var(--primary)]/50 hover:shadow-[var(--shadow-md)]'
+                          ? 'border-l-[var(--primary)] bg-[var(--primary-soft)]'
+                          : 'hover:bg-[var(--bg)]'
                       }`}
                       onClick={() => selectDoc(doc.id)}
                       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectDoc(doc.id); }}}
                       tabIndex={0}
                       aria-current={isSelected ? 'true' : undefined}
-                      aria-label={`Buka dokumen ${doc.salesman || 'Tanpa nama sales'}, periode ${docPeriodLabel(doc)}, status ${String(doc.status).toLowerCase() === 'final' ? 'Final' : 'Draft'}`}
+                      aria-label={`Buka dokumen ${doc.salesman || 'Tanpa nama sales'}, periode ${docPeriodLabel(doc)}`}
                     >
-                      <div className="flex items-center justify-between gap-3 mb-2">
-                        <div className="flex min-w-0 items-center gap-2">
-                          {exportMode && (
-                            <input
-                              type="checkbox"
-                              checked={checkedIds.includes(doc.id)}
-                              onChange={() => toggleCheck(doc.id)}
-                              onClick={(e) => e.stopPropagation()}
-                              onKeyDown={(e) => e.stopPropagation()}
-                              style={{ width: 14, height: 14, minHeight: 0, padding: 0 }}
-                              className="shrink-0 accent-[var(--primary)]"
-                              aria-label={`Pilih ${doc.salesman || 'dokumen'} untuk diekspor`}
-                            />
-                          )}
-                          <p className="min-w-0 font-semibold text-[14px] text-[var(--ink)] truncate hover:text-[var(--primary)] transition-colors">
-                            {doc.salesman || 'Tanpa nama sales'}
-                          </p>
-                        </div>
-                        <p className="shrink-0 text-[12px] text-[var(--ink-2)] whitespace-nowrap">{docPeriodLabel(doc)}</p>
+                      <div className="flex items-center gap-2">
+                        {exportMode && (
+                          <input
+                            type="checkbox"
+                            checked={checkedIds.includes(doc.id)}
+                            onChange={() => toggleCheck(doc.id)}
+                            onClick={(e) => e.stopPropagation()}
+                            onKeyDown={(e) => e.stopPropagation()}
+                            style={{ width: 14, height: 14, minHeight: 0, padding: 0 }}
+                            className="shrink-0 accent-[var(--primary)]"
+                            aria-label={`Pilih ${doc.salesman || 'dokumen'} untuk diekspor`}
+                          />
+                        )}
+                        <p className="min-w-0 flex-1 truncate text-[12.5px] font-bold leading-tight text-[var(--ink)]">
+                          {doc.salesman || 'Tanpa nama sales'}
+                        </p>
+                        <span className="shrink-0 whitespace-nowrap text-[10.5px] text-[var(--ink-3)]">{docPeriodLabel(doc)}</span>
+                      </div>
+                      <div className="flex min-w-0 items-center gap-1.5 text-[10.5px] text-[var(--ink-2)]">
+                        <RolePill label={posType || (doc.doc_kind === 'spv' ? 'SPV' : 'SALES')} />
+                        {division && <span className="truncate">{division}</span>}
+                        {division && doc.wilayah && <span aria-hidden="true">·</span>}
+                        {doc.wilayah && <span className="truncate">{doc.wilayah}</span>}
                       </div>
                       <div className="flex items-center justify-between gap-2">
-                        {posType ? (
-                          <span className={`shrink-0 text-[10px] font-bold uppercase px-1.5 py-0.5 rounded ${posType === 'BM' ? 'bg-blue-100 text-blue-700' : posType === 'SPV' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}`}>{posType}</span>
-                        ) : <span />}
-                        <div className="flex-shrink-0">{makeBadge(doc.status)}</div>
-                      </div>
-                      <div className="flex items-center justify-between mt-auto pt-2 border-t border-[var(--line-soft)]">
-                        <span className="text-[12px] font-medium text-[var(--link)] hover:underline transition-colors">
-                          Buka detail
+                        <span className="inline-flex min-w-0 max-w-[58%] items-center gap-1 rounded border border-[var(--line)] bg-[var(--bg)] px-1.5 py-px text-[10px] font-semibold text-[var(--ink-2)]">
+                          <Package size={11} className="shrink-0" aria-hidden="true" />
+                          <span className="truncate">{doc.product || '-'}</span>
                         </span>
-                        <ChevronRight className="size-4 text-[var(--ink-3)] hover:text-[var(--primary)] transition-colors" aria-hidden="true" />
+                        <span className="shrink-0 whitespace-nowrap">
+                          <span className="mr-1 text-[9.5px] font-medium text-[var(--ink-3)]">Insentif</span>
+                          <span className="text-[12px] font-bold tabular-nums text-[var(--primary)]">
+                            {doc.insentif_total != null ? `Rp ${fmtNum(doc.insentif_total)}` : '-'}
+                          </span>
+                        </span>
                       </div>
                     </article>
                   );
@@ -1411,27 +1434,36 @@ export default function Insetif({
                 <p className="text-[11.5px] font-semibold tracking-[0.05em] uppercase text-[var(--ink-3)]">Detail dokumen</p>
               </header>
               <div className="flex-1 overflow-y-auto p-4">
-                <header className="flex items-start gap-3 mb-5">
-                  <span className="flex shrink-0 items-center justify-center size-11 rounded-[12px] bg-[var(--primary-soft)] text-[var(--primary)]" aria-hidden="true">
-                    <FolderOpen className="size-5.5" />
+                <header className="flex items-center gap-3 py-2.5 mb-4">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--primary)]/30 bg-[var(--primary-soft)] text-[12px] font-bold text-[var(--primary)]" aria-hidden="true">
+                    {initialsOf(activeDoc.salesman)}
                   </span>
                   <div className="flex-1 min-w-0">
-                    <p className="text-[11.5px] font-semibold tracking-[0.05em] uppercase text-[var(--ink-3)]">
-                      {activeDoc.doc_kind === 'spv' ? 'Rekap Insentif SPV' : 'Dokumen penjualan'}
+                    <div className="flex items-center gap-2">
+                      <h2 id="mobile-detail-heading" className="min-w-0 truncate text-[17px] font-bold tracking-[-0.01em] leading-tight text-[var(--ink)]">
+                        {activeDoc.salesman || 'Tanpa nama sales'}
+                      </h2>
+                      <RolePill label={activeDoc.doc_kind === 'spv' ? 'SPV' : 'SALES'} />
+                    </div>
+                    <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11.5px] text-[var(--ink-2)]">
+                      <span className="inline-flex items-center gap-1">
+                        <Calendar size={12} aria-hidden="true" />{docPeriodLabel(activeDoc)}
+                      </span>
+                      {activeDoc.wilayah && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="inline-flex items-center gap-1">
+                            <MapPin size={12} aria-hidden="true" />{activeDoc.wilayah}
+                          </span>
+                        </>
+                      )}
+                      {(activeDoc.divisi || (activeDoc.division_id ? divisionNameById.get(String(activeDoc.division_id)) : '')) && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>{activeDoc.divisi || divisionNameById.get(String(activeDoc.division_id))}</span>
+                        </>
+                      )}
                     </p>
-                    <h2 id="mobile-detail-heading" className="mt-1 text-[clamp(20px,2.4vw,24px)] font-bold tracking-[-0.02em] leading-[1.25] overflow-wrap-anywhere">
-                      {activeDoc.salesman || 'Tanpa nama sales'}
-                    </h2>
-                    <p className="mt-1 text-[13px] text-[var(--ink-2)]">{docPeriodLabel(activeDoc)}</p>
-                  </div>
-                  <div className="flex-shrink-0 mt-1 flex flex-col items-end gap-1.5">
-                    {activeDoc.doc_kind === 'spv' && (
-                      <Badge variant="outline" className="bg-emerald-50 text-emerald-700 border-emerald-200 gap-1.5 px-2 py-0.5">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-700" aria-hidden="true" />
-                        SPV
-                      </Badge>
-                    )}
-                    {makeBadge(activeDoc.status)}
                   </div>
                 </header>
 
