@@ -8,8 +8,9 @@ import MonthPicker from '../components/MonthPicker';
 import './CompactTable.css';
 import { isGugurCriteria } from '../lib/criteria';
 import { computeTotalFor, computeTotalAutoFor, computeGrandTotal, principalAutoValue, principalValueFor } from '../lib/golongan';
-import { deleteDocument, getDocumentHistory, fetchCriteriaFiltered } from '../api';
+import { deleteDocument, getDocumentHistory } from '../api';
 import { branchRegionIds } from '../lib/orgTree';
+import { activeSalesOptions } from '../lib/positionFilters';
 import { parseMoney } from '../lib/money';
 import { terbilang } from '../lib/terbilang';
 
@@ -62,6 +63,13 @@ export function buildBrandOptions(brands, principals, allRows, currentId, active
       .forEach((b) => out.push({ value: b.name, hint: principalOf(b)?.name || '' }));
   }
   return out;
+}
+
+// Status input officer: centang bila tercapai, silang bila belum.
+function StatusMark({ ok }) {
+  return ok
+    ? <span className="mark ok" aria-label="Tercapai" title="Tercapai">✓</span>
+    : <span className="mark gugur" aria-label="Gugur" title="Gugur">✗</span>;
 }
 
 function GolonganRow({ row, index, allRows, onUpdate, onRemove, onJenisChange, canEdit, dnd, divisions, brands, principals, activeDivisi, selectedPrincipalNames }) {
@@ -175,7 +183,7 @@ function GolonganRow({ row, index, allRows, onUpdate, onRemove, onJenisChange, c
         <td>{jenisSelect}</td>
         <td className="text-right">{total.target > 0 ? '100%' : ''}</td>
         <td><span className="pct-input"><input type="number" min="0" step="0.01" value={row.achievement ?? ''} onChange={(e) => onUpdate(row.id, 'achievement', e.target.value)} disabled={!canEdit} placeholder={auto.achievement ? String(auto.achievement) : ''} aria-label={`Tercapai persen total ${index + 1}`} /><span>%</span></span></td>
-        <td><span className={`result-badge ${tStatus === 'Tercapai' ? 'success' : 'warning'}`}>{total.target > 0 ? tStatus : ''}</span></td>
+        <td>{total.target > 0 ? <StatusMark ok={tStatus === 'Tercapai'} /> : ''}</td>
         <td className="text-center">{actionCell}</td>
       </tr>
     );
@@ -193,7 +201,7 @@ function GolonganRow({ row, index, allRows, onUpdate, onRemove, onJenisChange, c
         <td>{jenisSelect}</td>
         <td>100%</td>
         <td><span className="pct-input"><input type="number" min="0" step="0.01" value={row.achievement ?? ''} onChange={(e) => onUpdate(row.id, 'achievement', e.target.value)} disabled={!canEdit} placeholder={auto.count > 0 ? String(auto.achievement) : ''} aria-label={`Tercapai persen principal ${index + 1}`} /><span>%</span></span></td>
-        <td><span className={`result-badge ${pStatus === 'Tercapai' ? 'success' : 'warning'}`}>{eff.target > 0 ? pStatus : ''}</span></td>
+        <td>{eff.target > 0 ? <StatusMark ok={pStatus === 'Tercapai'} /> : ''}</td>
         <td className="text-center">{actionCell}</td>
       </tr>
     );
@@ -205,7 +213,7 @@ function GolonganRow({ row, index, allRows, onUpdate, onRemove, onJenisChange, c
       <td>{jenisSelect}</td>
       <td>100%</td>
       <td><span className="pct-input"><input type="number" min="0" step="0.01" value={row.achievement ?? ''} onChange={(e) => onUpdate(row.id, 'achievement', e.target.value)} disabled={!canEdit} aria-label={`Tercapai persen baris ${index + 1}`} /><span>%</span></span></td>
-      <td><span className={`result-badge ${status === 'Tercapai' ? 'success' : 'warning'}`}>{statusLabel}</span></td>
+      <td>{statusLabel ? <StatusMark ok={status === 'Tercapai'} /> : ''}</td>
       <td className="text-center">{actionCell}</td>
     </tr>
   );
@@ -326,36 +334,52 @@ export function GolonganTable({ rows, onUpdate, onRemove, onJenisChange, onAdd, 
 }
 
 function KriteriaRow({ row, onUpdate, canEdit, incentiveEditable }) {
-  // TOTAL OMZET: target tetap 100%, yang diisi officer hanya pencapaian dalam persen.
-  const isOmzet = row.label === 'TOTAL OMZET';
+  const label = String(row.label || '').trim().toUpperCase();
+  // TOTAL OMZET: target tetap 100%, pencapaian dari total golongan.
+  const isOmzet = label === 'TOTAL OMZET';
+  // GOLONGAN PRODUK: target = jumlah brand, tercapai = brand tercapai (otomatis).
+  const isGolProduk = label === 'GOLONGAN PRODUK';
+  // Baris gugur <50% = penalti: tercapai = jumlah brand gugur, target manual.
+  const isGugur50 = label === 'GOL YG GUGUR KURANG DARI 50%';
+  // CALL COMPLIANCE: tanpa target/tercapai, hanya persen yang diisi.
+  const isCallCompliance = label === 'CALL COMPLIANCE';
   const target = isOmzet ? 100 : (parseMoney(row.target_value) ?? 0);
   const achievement = parseMoney(row.achievement_value) ?? 0;
   const percentage = target > 0 ? (achievement / target) * 100 : 0;
-  const status = target > 0 && percentage >= 100 ? 'Tercapai' : 'Gugur';
-  const isGugur50 = row.label === 'GOL YG GUGUR KURANG DARI 50%';
-  const isCallCompliance = row.label === 'CALL COMPLIANCE';
+  const effectivePercentage = isCallCompliance ? (parseMoney(row.percentage_value) ?? 0) : percentage;
+  const status = isCallCompliance
+    ? (effectivePercentage >= 100 ? 'Tercapai' : 'Gugur')
+    : (target > 0 && effectivePercentage >= 100 ? 'Tercapai' : 'Gugur');
   const gugur = isGugurCriteria(row);
 
   return (
     <tr className="kriteria-row">
       <td>{row.label}</td>
-      {isOmzet ? <td>100%</td> : <td><input type="number" min="0" value={row.target_value ?? ''} onChange={(e) => onUpdate(row.criteria_id, 'target_value', e.target.value)} disabled={!canEdit} /></td>}
+      {isOmzet ? <td>100%</td> : isCallCompliance ? <td className="text-center text-[var(--ink-3)]">-</td> : isGolProduk ? (
+        <td><input type="number" value={row.target_value ?? ''} disabled aria-label="Target golongan produk (jumlah brand)" /></td>
+      ) : (
+        <td><input type="number" min="0" value={row.target_value ?? ''} onChange={(e) => onUpdate(row.criteria_id, 'target_value', e.target.value)} disabled={!canEdit} /></td>
+      )}
       {isOmzet ? (
         <td><span className="pct-input"><input type="number" min="0" step="0.01" value={row.achievement_value ?? ''} disabled aria-label="Tercapai total omzet (%) dari tabel golongan" /><span>%</span></span></td>
+      ) : isCallCompliance ? (
+        <td className="text-center text-[var(--ink-3)]">-</td>
+      ) : isGolProduk || isGugur50 ? (
+        <td><input type="number" value={row.achievement_value ?? ''} disabled aria-label={isGolProduk ? 'Brand tercapai dari tabel golongan' : 'Brand gugur di bawah 50% dari tabel golongan'} /></td>
       ) : (
         <td><input type="number" min="0" value={row.achievement_value ?? ''} onChange={(e) => onUpdate(row.criteria_id, 'achievement_value', e.target.value)} disabled={!canEdit} /></td>
       )}
       {isGugur50 ? (
         <td></td>
       ) : isCallCompliance ? (
-        <td><span className="pct-input"><input type="number" min="0" step="0.01" value={row.percentage_value ?? percentage.toFixed(1)} onChange={(e) => onUpdate(row.criteria_id, 'percentage_value', e.target.value)} disabled={!canEdit} aria-label="Call Compliance (%)" /><span>%</span></span></td>
+        <td><span className="pct-input"><input type="number" min="0" step="0.01" value={row.percentage_value ?? ''} onChange={(e) => onUpdate(row.criteria_id, 'percentage_value', e.target.value)} disabled={!canEdit} aria-label="Call Compliance (%)" /><span>%</span></span></td>
       ) : (
         <td>{target > 0 ? `${percentage.toFixed(1)}%` : ''}</td>
       )}
       {isGugur50 ? (
         <td></td>
       ) : (
-        <td><span className={`result-badge ${status === 'Tercapai' ? 'success' : 'warning'}`}>{target > 0 ? status : ''}</span></td>
+        <td>{(isCallCompliance || target > 0) ? <StatusMark ok={status === 'Tercapai'} /> : ''}</td>
       )}
       <td><input type="number" value={gugur ? '0' : (row.incentive_amount ?? '')} onChange={(e) => onUpdate(row.criteria_id, 'incentive_amount', e.target.value)} disabled={gugur || (!canEdit && !incentiveEditable)} aria-label={`Insentive ${row.label}`} /></td>
     </tr>
@@ -426,16 +450,6 @@ export default function Documents({
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyData, setHistoryData] = useState(null);
   const [historyLoading, setHistoryLoading] = useState(false);
-  // Sembunyikan tombol Sinkron AGLiS di production/Tailscale, hanya aktif di localhost.
-function isLocalhost() {
-  if (typeof window === 'undefined') return true;
-  const host = window.location.hostname;
-  return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
-}
-
-const [aglisSyncBusy, setAglisSyncBusy] = useState(false);
-  const [aglisSyncMessage, setAglisSyncMessage] = useState('');
-  const [aglisSyncError, setAglisSyncError] = useState('');
 
   const openHistory = async () => {
     if (!documentId) return;
@@ -517,10 +531,9 @@ const [aglisSyncBusy, setAglisSyncBusy] = useState(false);
     const branch = activeBranches.find((b) => b.name === v);
     updateSales('region', branch?.city || '');
   };
-  const salesList = useMemo(() => {
-    const salesOnly = salesOptions.filter((p) => p.position_type === 'SALES');
-    return salesOnly.length ? salesOnly : salesOptions;
-  }, [salesOptions]);
+  // Jabatan nonaktif tidak ditawarkan sebagai pilihan sales (sama seperti SPV
+  // di SpvDocument). Record tetap ada di DB, tapi tidak bisa dipilih untuk dokumen baru.
+  const salesList = useMemo(() => activeSalesOptions(salesOptions), [salesOptions]);
 
   // Wilayah shown in doc header (kota)
   const wilayah = sales.region || '-';
@@ -577,64 +590,6 @@ const [aglisSyncBusy, setAglisSyncBusy] = useState(false);
       onDelete(documentId);
     } catch (err) {
       // errors handled by caller/toast
-    }
-  };
-
-  const handleSyncAglisCriteria = async () => {
-    if (aglisSyncBusy) return;
-    if (!period) {
-      setAglisSyncError('Pilih bulan terlebih dahulu.');
-      return;
-    }
-    const month = period.replace(' ', '-'); // "November 2026" -> "November-2026"
-    // AGLiS expects YYYY-MM; convert Indonesian month name to number
-    const monthMap = {
-      Januari: 1, Februari: 2, Maret: 3, April: 4, Mei: 5, Juni: 6,
-      Juli: 7, Agustus: 8, September: 9, Oktober: 10, November: 11, Desember: 12,
-    };
-    const [monthName, yearStr] = month.split('-');
-    const monthNum = monthMap[monthName.trim()];
-    const year = Number(yearStr.trim());
-    if (!monthNum || !year) {
-      setAglisSyncError('Format bulan tidak valid.');
-      return;
-    }
-    const aglisMonth = `${String(year)}-${String(monthNum).padStart(2, '0')}`;
-    const params = { month: aglisMonth };
-    if (areaName) params.area = areaName;
-    if (branchName) params.cabang = branchName;
-    if (sales.name) params.sales = sales.name;
-
-    setAglisSyncBusy(true);
-    setAglisSyncError('');
-    setAglisSyncMessage('Mengambil kriteria dari AGLiS…');
-    try {
-      const result = await fetchCriteriaFiltered(params);
-      const criteria = result.criteria || [];
-      if (criteria.length === 0) {
-        setAglisSyncMessage('Tidak ada kriteria yang cocok dengan filter yang dipilih.');
-        return;
-      }
-      // Clear existing brand/principal rows, keep divisi/total rows
-      setGolonganRows((current) => {
-        const kept = current.filter((r) => r.type === 'divisi' || r.type === 'total-divisi' || r.type === 'total');
-        const newRows = criteria.map((c, i) => ({
-          id: `criteria-${c.code}-${i}`,
-          label: c.name,
-          type: 'brand',
-          isGroup: false,
-          divisi: areaName || '',
-          target: 100,
-          achievement: '',
-        }));
-        return [...kept, ...newRows];
-      });
-      setAglisSyncMessage(`Berhasil sinkronisasi ${criteria.length} kriteria dari AGLiS.`);
-      setAglisSyncError('');
-    } catch (err) {
-      setAglisSyncError(errMsg(err));
-    } finally {
-      setAglisSyncBusy(false);
     }
   };
 
@@ -698,16 +653,6 @@ const [aglisSyncBusy, setAglisSyncBusy] = useState(false);
           {documentId && canEdit && onDelete && (
             <Button className="button secondary text-button danger" type="button" onClick={handleDelete}>Hapus Dokumen</Button>
           )}
-          {canEdit && isLocalhost() && (
-            <Button
-              className="button secondary"
-              type="button"
-              onClick={handleSyncAglisCriteria}
-              disabled={aglisSyncBusy}
-            >
-              {aglisSyncBusy ? 'Mengambil…' : 'Sinkron AGLiS'}
-            </Button>
-          )}
           {documentId && (
             <Button className="button secondary" type="button" onClick={openHistory} disabled={historyLoading}>
               {historyLoading ? 'Memuat...' : 'Riwayat'}
@@ -715,16 +660,6 @@ const [aglisSyncBusy, setAglisSyncBusy] = useState(false);
           )}
         </div>
       </div>
-      {aglisSyncError && (
-        <div className="mb-3 p-3 rounded-lg border border-red-200 bg-red-50 text-red-700 text-sm">
-          {aglisSyncError}
-        </div>
-      )}
-      {aglisSyncMessage && !aglisSyncBusy && (
-        <div className="mb-3 p-3 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-700 text-sm">
-          {aglisSyncMessage}
-        </div>
-      )}
 
       <div className="print-header">
         <div className="print-title">
@@ -836,33 +771,6 @@ const [aglisSyncBusy, setAglisSyncBusy] = useState(false);
           totalOverride={insentifTotal}
           onTotalChange={setInsentifTotal}
         />
-
-        <div className="kwitansi-card">
-          <h3><u>KWITANSI</u></h3>
-          <div className="kwitansi-grid">
-            <div className="kw-row"><label>Sudah terima dari :</label>{isSuper ? (
-              <ComboSelect
-                value={kwPenerima}
-                onChange={(v) => setKwitansi({ ...kwitansi, penerima: v })}
-                options={masterData.branches.filter((b) => b.is_active !== 0 && b.active !== 0).map((b) => ({ value: b.name }))}
-                placeholder="Pilih cabang..."
-                disabled={!canEdit}
-                emptyHint="Tidak ada cabang cocok."
-              />
-            ) : <span>{kwPenerima}</span>}</div>
-            <div className="kw-row"><label>Jumlah Uang</label><input value={kwitansi.jumlahUang || kwAutoPurpose} onChange={(e) => setKwitansi({ ...kwitansi, jumlahUang: e.target.value })} disabled={!canEdit} /></div>
-            <div className="kw-row"><label>Buat Pembayaran</label><input value={kwitansi.keterangan || kwAutoPurpose} onChange={(e) => setKwitansi({ ...kwitansi, keterangan: e.target.value })} disabled={!canEdit} /></div>
-            <div className="kw-row"><label>Terbilang Rp.</label><input value={kwEffectiveAmount} onChange={(e) => setKwitansi({ ...kwitansi, nominal: e.target.value, terbilang: terbilang(e.target.value.replace(/[^\d-]/g, '') || effectiveInsentif || 0) })} disabled={!canEdit} /></div>
-          </div>
-          <div className="kw-sign">
-            <span className="sig-name">{kwSignatureName?.toUpperCase()}</span>
-            <span className="sig-role">{kwSignatureRole}</span>
-          </div>
-          <div className="kw-total">
-            <span>Total Keseluruhan</span>
-            <strong>Rp {Number(effectiveInsentif || 0).toLocaleString('id-ID')}</strong>
-          </div>
-        </div>
       </section>
 
       <footer className="action-bar">

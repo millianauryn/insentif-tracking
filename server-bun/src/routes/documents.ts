@@ -383,14 +383,14 @@ async function upsertCriteriaRows(tx: Executor, documentId: number, criteria: an
   const omzetIds = new Set(existing.filter((r) => r.label === 'TOTAL OMZET').map((r) => Number(r.criteria_id)));
   for (const r of criteria) {
     if (!existingIds.has(Number(r.criteria_id))) continue;
-    const target = omzetIds.has(Number(r.criteria_id)) ? 100 : parseMoney(r.target_value);
-    const achievement = parseMoney(r.achievement_value);
+    // Call compliance tidak punya target/tercapai, hanya persen.
+    const isCall = String(r.label || '').trim().toUpperCase() === 'CALL COMPLIANCE';
+    const target = isCall ? null : omzetIds.has(Number(r.criteria_id)) ? 100 : parseMoney(r.target_value);
+    const achievement = isCall ? null : parseMoney(r.achievement_value);
     const pctTarget = target ?? 0;
     const pctAchievement = achievement ?? 0;
     const percentage = pctTarget > 0 ? (pctAchievement / pctTarget) * 100 : 0;
-    const effectivePct = String(r.label || '').trim().toUpperCase() === 'CALL COMPLIANCE'
-      ? (parseMoney(r.percentage_value) ?? percentage)
-      : percentage;
+    const effectivePct = isCall ? (parseMoney(r.percentage_value) ?? 0) : percentage;
     const incentive = safeIncentiveAmount(r.label, parseMoney(r.incentive_amount), effectivePct);
     const status = pctTarget > 0 && effectivePct >= 100 ? 'Tercapai' : 'Gugur';
     await execX(tx, sql`

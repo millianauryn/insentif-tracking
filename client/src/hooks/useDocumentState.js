@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useState } from 'react';
-import { computeTotalFor, computeGrandTotal, omzetAchievement } from '../lib/golongan';
+import { computeTotalFor, computeGrandTotal, golonganStats, omzetAchievement } from '../lib/golongan';
 import { parseMoney } from '../lib/money';
 import { currentPeriodLabel } from '../lib/period';
 
+// Label default sama persis dengan criteria_definitions (huruf besar), supaya
+// perbandingan label di form dan server tidak bergantung kapitalisasi.
 export const defaultCriteriaRows = () => [
-  { criteria_id: 'c-default-1', label: 'Effective Calls', target_value: '', achievement_value: '', percentage_value: '', incentive_amount: '' },
-  { criteria_id: 'c-default-2', label: 'Item/Faktur', target_value: '', achievement_value: '', percentage_value: '', incentive_amount: '' },
-  { criteria_id: 'c-default-3', label: 'Langganan Transaksi', target_value: '', achievement_value: '', percentage_value: '', incentive_amount: '' },
+  { criteria_id: 'c-default-1', label: 'EFFECTIVE CALLS', target_value: '', achievement_value: '', percentage_value: '', incentive_amount: '' },
+  { criteria_id: 'c-default-2', label: 'ITEM / FAKTOR', target_value: '', achievement_value: '', percentage_value: '', incentive_amount: '' },
+  { criteria_id: 'c-default-3', label: 'LANGGANAN TRANSAKSI', target_value: '', achievement_value: '', percentage_value: '', incentive_amount: '' },
   { criteria_id: 'c-default-4', label: 'TOTAL OMZET', target_value: '', achievement_value: '', percentage_value: '', incentive_amount: '' },
-  { criteria_id: 'c-default-5', label: 'Golongan Produk', target_value: '', achievement_value: '', percentage_value: '', incentive_amount: '' },
+  { criteria_id: 'c-default-5', label: 'GOLONGAN PRODUK', target_value: '', achievement_value: '', percentage_value: '', incentive_amount: '' },
   { criteria_id: 'c-default-6', label: 'GOL YG GUGUR KURANG DARI 50%', target_value: '', achievement_value: '', percentage_value: '', incentive_amount: '' },
-  { criteria_id: 'c-default-7', label: 'Call Compliance', target_value: '', achievement_value: '', percentage_value: '', incentive_amount: '' },
+  { criteria_id: 'c-default-7', label: 'CALL COMPLIANCE', target_value: '', achievement_value: '', percentage_value: '', incentive_amount: '' },
 ];
 
 export function useDocumentState() {
@@ -35,16 +37,27 @@ export function useDocumentState() {
   const [insentifTotal, setInsentifTotal] = useState(null);
   const [kwitansi, setKwitansi] = useState({ penerima: 'PT. BINTANG SINAR JAYA', jumlahUang: '', keterangan: '', terbilang: '', nominal: '' });
 
-  // TOTAL OMZET tidak diisi manual: selalu persentase capaian total golongan.
+  // Kriteria yang diturunkan dari tabel golongan, tidak diisi manual:
+  // TOTAL OMZET = persentase capaian total; GOLONGAN PRODUK = jumlah brand dan
+  // brand tercapai; baris gugur <50% = jumlah brand yang gugur (target manual).
   useEffect(() => {
-    const pct = omzetAchievement(golonganRows);
-    const value = pct ? pct.toFixed(2) : '';
+    const omzet = omzetAchievement(golonganRows);
+    const stats = golonganStats(golonganRows);
+    const derived = {
+      'TOTAL OMZET': { achievement_value: omzet ? omzet.toFixed(2) : '' },
+      'GOLONGAN PRODUK': { target_value: String(stats.brandCount), achievement_value: String(stats.achieved) },
+      'GOL YG GUGUR KURANG DARI 50%': { achievement_value: String(stats.below50) },
+    };
     setCriteriaRows((rows) => {
       let changed = false;
       const next = rows.map((r) => {
-        if (r.label !== 'TOTAL OMZET' || String(r.achievement_value ?? '') === value) return r;
-        changed = true;
-        return { ...r, achievement_value: value };
+        const patch = derived[String(r.label || '').trim().toUpperCase()];
+        if (!patch) return r;
+        let row = r;
+        for (const [field, value] of Object.entries(patch)) {
+          if (String(row[field] ?? '') !== value) { row = { ...row, [field]: value }; changed = true; }
+        }
+        return row;
       });
       return changed ? next : rows;
     });
