@@ -14,7 +14,8 @@ import MonthPicker from '../components/MonthPicker';
 import ComboSelect from '../components/ComboSelect';
 import { downloadExcel, errMsg, getDocument, getDocumentHistory } from '../api';
 import ListPager from '../components/ListPager';
-import { Search, ChevronLeft, ChevronRight, Plus, Loader2, FolderOpen, RotateCcw, Download, SlidersHorizontal, X, Calendar, MapPin, Package } from 'lucide-react';
+import { canOpenPage } from '../access';
+import { Search, ChevronLeft, ChevronRight, Plus, Loader2, FolderOpen, Download, SlidersHorizontal, X, Calendar, MapPin, Package } from 'lucide-react';
 
 const parseMoney = (v) => { if (!v && v !== 0) return null; const n = Number(v); return Number.isFinite(n) ? n : null; };
 const pctOf = (a, t) => (Number(t) > 0 ? (Number(a) / Number(t)) * 100 : 0);
@@ -619,7 +620,6 @@ export default function Insetif({
   const [periodEnd, setPeriodEnd] = useState(savedFilters.periodEnd || '');
 
   // UI states
-  const [refreshing, setRefreshing] = useState(false);
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(10);
   const [activeDocId, setActiveDocId] = useState(null);
@@ -862,19 +862,6 @@ export default function Insetif({
     }
   };
 
-  const refreshList = async () => {
-    setRefreshing(true);
-    try {
-      const { documents: next } = await onRefresh();
-      setDocuments(next);
-      toast('success', 'Daftar dokumen dimuat ulang.');
-    } catch (err) {
-      toast('error', errMsg(err));
-    } finally {
-      setRefreshing(false);
-    }
-  };
-
   // Load history when doc opens
   useEffect(() => {
     if (!activeDocId) {
@@ -894,6 +881,10 @@ export default function Insetif({
 
   const activeDoc = documents.find((d) => d.id === activeDocId);
   const canEditDoc = !!activeDoc && ['officer', 'superadmin'].includes(user?.role);
+  // Dokumen Baru hanya untuk role pembuat yang punya akses halaman dokumen;
+  // observer/direksi read-only, jadi tombolnya tidak ditampilkan sama sekali.
+  const canCreateDoc = ['officer', 'superadmin'].includes(user?.role)
+    && ['documents_sales', 'documents_spv', 'documents_bm'].some((k) => canOpenPage(user, k));
 
   // History: show CREATE entry
   const lastEdit = (historyData || []).find((h) => String(h.action).toUpperCase().includes('CREATE')) || (historyData || [])[0] || null;
@@ -952,36 +943,18 @@ export default function Insetif({
                     Batal
                   </Button>
                 )}
-                <Button
-                  variant="outline"
-                  size="sm"
-                  type="button"
-                  onClick={refreshList}
-                  disabled={refreshing}
-                  className="h-9 px-4 gap-1.5"
-                >
-                  {refreshing ? (
-                    <>
-                      <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-                      Memuat...
-                    </>
-                  ) : (
-                    <>
-                      <RotateCcw className="size-4" aria-hidden="true" />
-                      <span>Muat Ulang</span>
-                    </>
-                  )}
-                </Button>
-                <Button
-                  variant="default"
-                  size="sm"
-                  type="button"
-                  onClick={onNewDoc}
-                  className="h-9 px-4 gap-1.5"
-                >
-                  <Plus className="size-4" aria-hidden="true" />
-                  <span>Dokumen Baru</span>
-                </Button>
+                {canCreateDoc && (
+                  <Button
+                    variant="default"
+                    size="sm"
+                    type="button"
+                    onClick={onNewDoc}
+                    className="h-9 px-4 gap-1.5"
+                  >
+                    <Plus className="size-4" aria-hidden="true" />
+                    <span>Dokumen Baru</span>
+                  </Button>
+                )}
               </div>
             </div>
 
@@ -1244,36 +1217,18 @@ export default function Insetif({
                   Batal
                 </Button>
               )}
-              <Button
-                variant="outline"
-                size="sm"
-                type="button"
-                onClick={refreshList}
-                disabled={refreshing}
-                className="flex-1 gap-1.5 h-9 justify-center"
-              >
-                {refreshing ? (
-                  <>
-                    <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-                    Memuat...
-                  </>
-                ) : (
-                  <>
-                    <RotateCcw className="size-4" aria-hidden="true" />
-                    <span>Muat Ulang</span>
-                  </>
-                )}
-              </Button>
-              <Button
-                variant="default"
-                size="sm"
-                type="button"
-                onClick={onNewDoc}
-                className="flex-1 gap-1.5 h-9 justify-center"
-              >
-                <Plus className="size-4" aria-hidden="true" />
-                <span>Dokumen Baru</span>
-              </Button>
+              {canCreateDoc && (
+                <Button
+                  variant="default"
+                  size="sm"
+                  type="button"
+                  onClick={onNewDoc}
+                  className="flex-1 gap-1.5 h-9 justify-center"
+                >
+                  <Plus className="size-4" aria-hidden="true" />
+                  <span>Dokumen Baru</span>
+                </Button>
+              )}
             </div>
           </div>
 
