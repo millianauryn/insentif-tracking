@@ -84,6 +84,8 @@
 
 /* Form grid adjustments */
 .form-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px 12px; align-items: start; }
+/* Form di dalam modal disusun ke bawah, satu field per baris. */
+.modal-content .form-grid { grid-template-columns: minmax(0, 1fr); }
 .form-grid label { display: flex; flex-direction: column; gap: 4px; }
 .form-grid .akun-toggle { flex-direction: row !important; align-items: center; gap: 8px; }
 .form-grid input, .form-grid select { min-height: 32px; padding: 0 9px; border: 1px solid var(--line); border-radius: 6px; background: #fff; font-size: 12.5px; }

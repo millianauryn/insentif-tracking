@@ -18,6 +18,7 @@ import {
 import Icon from '../components/Icon';
 import Avatar from '../components/Avatar';
 import PickerChips from '../components/PickerChips';
+import ComboSelect from '../components/ComboSelect';
 import { PageAccessMatrix } from './PageAccessMatrix';
 import { useAuth } from '../context/AuthContext';
 import { useConfirm } from '../components/Confirm';
@@ -264,6 +265,7 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
         if (_isNew) await createPrincipal({ name: payload.name.trim(), code: payload.code?.trim() || null, address: payload.address?.trim() || null, division_id: payload.division_id ? Number(payload.division_id) : null });
         else await updatePrincipal(id, { name: payload.name.trim(), code: payload.code?.trim() || null, address: payload.address?.trim() || null, division_id: payload.division_id ? Number(payload.division_id) : null, is_active: payload.is_active ? 1 : 0 });
       } else if (_tab === 'brand') {
+        if (!payload.principal_id) throw new Error('Principal wajib dipilih.');
         if (_isNew) await createBrand({ principal_id: Number(payload.principal_id), name: payload.name.trim() });
         else await updateBrand(id, { principal_id: Number(payload.principal_id), name: payload.name.trim(), is_active: payload.is_active ? 1 : 0 });
       } else if (_tab === 'region') {
@@ -576,10 +578,16 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
           </div>
           <div>
             <label className="label">Divisi</label>
-            <select className="input" value={form.division_id || ''} onChange={(e) => handleMasterFormChange('division_id', e.target.value)}>
-              <option value="">- Tanpa Divisi -</option>
-              {activeItems.division.map((d) => <option key={d.id} value={d.id}>{d.code ? `${d.code} · ${d.name}` : d.name}</option>)}
-            </select>
+            <ComboSelect
+              displayValue={activeItems.division.find((d) => String(d.id) === String(form.division_id || ''))?.name || '- Tanpa Divisi -'}
+              value={activeItems.division.find((d) => String(d.id) === String(form.division_id || ''))?.name || '- Tanpa Divisi -'}
+              options={[
+                { value: '- Tanpa Divisi -', data: { id: '' } },
+                ...activeItems.division.map((d) => ({ value: d.code ? `${d.code} · ${d.name}` : d.name, data: d })),
+              ]}
+              onChange={(_n, _p, opt) => handleMasterFormChange('division_id', String(opt?.data?.id ?? ''))}
+              placeholder="- Tanpa Divisi -"
+            />
           </div>
           <div>
             <label className="label">Alamat</label>
@@ -602,10 +610,13 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
         <>
           <div>
             <label className="label">Principal *</label>
-            <select className="input" value={form.principal_id || ''} onChange={(e) => handleMasterFormChange('principal_id', e.target.value)} required>
-              <option value="">Pilih principal</option>
-              {activeItems.principal.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-            </select>
+            <ComboSelect
+              displayValue={activeItems.principal.find((p) => String(p.id) === String(form.principal_id || ''))?.name || ''}
+              value={activeItems.principal.find((p) => String(p.id) === String(form.principal_id || ''))?.name || ''}
+              options={activeItems.principal.map((p) => ({ value: p.name, data: p }))}
+              onChange={(_n, _p, opt) => handleMasterFormChange('principal_id', String(opt?.data?.id ?? ''))}
+              placeholder="Pilih principal"
+            />
           </div>
           <div>
             <label className="label">Nama Brand *</label>
@@ -881,7 +892,19 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
               <form className="form-grid" onSubmit={submitUser}>
                 <label>Username<input ref={usernameRef} value={form.username} onChange={(event) => setForm({ ...form, username: event.target.value })} pattern="[a-z ]*" title="Username harus huruf kecil" required /></label>
                 <label>Password<input type="password" minLength={editingUser ? undefined : 6} value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} placeholder={editingUser ? 'Biarkan kosong jika tidak diubah' : undefined} required={!editingUser} /></label>
-                <label>Role *<select value={form.role} onChange={(event) => setForm({ ...form, role: event.target.value })}><option value="officer">Officer</option><option value="observer">Observer</option><option value="superadmin">Super Admin</option></select></label>
+                <label>Role *
+                  <ComboSelect
+                    displayValue={{ officer: 'Officer', observer: 'Observer', superadmin: 'Super Admin' }[form.role] || ''}
+                    value={{ officer: 'Officer', observer: 'Observer', superadmin: 'Super Admin' }[form.role] || ''}
+                    options={[
+                      { value: 'Officer', data: { role: 'officer' } },
+                      { value: 'Observer', data: { role: 'observer' } },
+                      { value: 'Super Admin', data: { role: 'superadmin' } },
+                    ]}
+                    onChange={(_n, _p, opt) => setForm({ ...form, role: opt?.data?.role || 'officer' })}
+                    placeholder="Pilih role"
+                  />
+                </label>
 
                 {/* Branch multi-select (searchable) */}
                 <div className="col-span-2">
@@ -1062,11 +1085,19 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
               <form onSubmit={savePosForm} className="form-grid p-4">
                 <div>
                   <label className="text-[13px] font-semibold">Jabatan *</label>
-                  <select className="input w-full mt-1" value={posForm.position_type} onChange={(e) => setPosForm({ ...posForm, position_type: e.target.value, parent_position_id: '' })} required>
-                    <option value="BM">BM (Bisnis Manager)</option>
-                    <option value="SPV">SPV (Supervisor)</option>
-                    <option value="SALES">SALES</option>
-                  </select>
+                  <div className="mt-1">
+                    <ComboSelect
+                      displayValue={{ BM: 'BM (Bisnis Manager)', SPV: 'SPV (Supervisor)', SALES: 'SALES' }[posForm.position_type] || ''}
+                      value={{ BM: 'BM (Bisnis Manager)', SPV: 'SPV (Supervisor)', SALES: 'SALES' }[posForm.position_type] || ''}
+                      options={[
+                        { value: 'BM (Bisnis Manager)', data: { type: 'BM' } },
+                        { value: 'SPV (Supervisor)', data: { type: 'SPV' } },
+                        { value: 'SALES', data: { type: 'SALES' } },
+                      ]}
+                      onChange={(_n, _p, opt) => setPosForm({ ...posForm, position_type: opt?.data?.type || 'BM', parent_position_id: '' })}
+                      placeholder="Pilih jabatan"
+                    />
+                  </div>
                 </div>
                 <div>
                   <label className="text-[13px] font-semibold">Nama *</label>
@@ -1095,12 +1126,18 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
                 {posForm.position_type !== 'BM' && (
                   <div>
                     <label className="text-[13px] font-semibold">{posForm.position_type === 'SPV' ? 'Atasan BM' : 'Atasan SPV'} (opsional)</label>
-                    <select className="input w-full mt-1" value={posForm.parent_position_id} onChange={(e) => setPosForm({ ...posForm, parent_position_id: e.target.value })}>
-                      <option value="">Tanpa atasan</option>
-                      {getParentOptions(posForm.position_type).map((p) => (
-                        <option key={p.id} value={p.id}>{p.name} ({p.position_type}) · {branchLabelOf(p)}</option>
-                      ))}
-                    </select>
+                    <div className="mt-1">
+                      <ComboSelect
+                        displayValue={getParentOptions(posForm.position_type).find((p) => String(p.id) === String(posForm.parent_position_id || ''))?.name || 'Tanpa atasan'}
+                        value={getParentOptions(posForm.position_type).find((p) => String(p.id) === String(posForm.parent_position_id || ''))?.name || 'Tanpa atasan'}
+                        options={[
+                          { value: 'Tanpa atasan', data: { id: '' } },
+                          ...getParentOptions(posForm.position_type).map((p) => ({ value: `${p.name} (${p.position_type})`, hint: branchLabelOf(p), data: p })),
+                        ]}
+                        onChange={(_n, _p, opt) => setPosForm({ ...posForm, parent_position_id: String(opt?.data?.id ?? '') })}
+                        placeholder="Tanpa atasan"
+                      />
+                    </div>
                   </div>
                 )}
                 {/* Kriteria multi-select for position */}
