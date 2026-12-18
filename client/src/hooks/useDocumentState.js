@@ -1,17 +1,27 @@
-import { useCallback, useState } from 'react';
-import { computeTotalFor, computeGrandTotal } from '../lib/golongan';
+import { useCallback, useEffect, useState } from 'react';
+import { computeTotalFor, computeGrandTotal, omzetAchievement } from '../lib/golongan';
 import { parseMoney } from '../lib/money';
 import { currentPeriodLabel } from '../lib/period';
+
+export const defaultCriteriaRows = () => [
+  { criteria_id: 'c-default-1', label: 'Effective Calls', target_value: '', achievement_value: '', percentage_value: '', incentive_amount: '' },
+  { criteria_id: 'c-default-2', label: 'Item/Faktur', target_value: '', achievement_value: '', percentage_value: '', incentive_amount: '' },
+  { criteria_id: 'c-default-3', label: 'Langganan Transaksi', target_value: '', achievement_value: '', percentage_value: '', incentive_amount: '' },
+  { criteria_id: 'c-default-4', label: 'TOTAL OMZET', target_value: '', achievement_value: '', percentage_value: '', incentive_amount: '' },
+  { criteria_id: 'c-default-5', label: 'Golongan Produk', target_value: '', achievement_value: '', percentage_value: '', incentive_amount: '' },
+  { criteria_id: 'c-default-6', label: 'GOL YG GUGUR KURANG DARI 50%', target_value: '', achievement_value: '', percentage_value: '', incentive_amount: '' },
+  { criteria_id: 'c-default-7', label: 'Call Compliance', target_value: '', achievement_value: '', percentage_value: '', incentive_amount: '' },
+];
 
 export function useDocumentState() {
   // Golongan rows state
   const [golonganRows, setGolonganRows] = useState(() => [
-    { label: '', target: 100, achievement: '', type: 'brand', isGroup: false },
-    { label: 'TOTAL DIVISI', target: '', achievement: '', type: 'total-divisi', isGroup: true, divisi: '' },
-    { label: 'TOTAL', target: '', achievement: '', type: 'total', isGroup: true },
+    { id: 'r-default-1', label: '', target: 100, achievement: '', type: 'brand', isGroup: false },
+    { id: 'r-default-2', label: 'TOTAL DIVISI', target: '', achievement: '', type: 'total-divisi', isGroup: true, divisi: '' },
+    { id: 'r-default-3', label: 'TOTAL', target: '', achievement: '', type: 'total', isGroup: true },
   ]);
 
-  const [criteriaRows, setCriteriaRows] = useState([]);
+  const [criteriaRows, setCriteriaRows] = useState(defaultCriteriaRows);
   const [criteria, setCriteria] = useState([]);
   const [sales, setSales] = useState({ name: '', region: '', product: '', branch: 'Cabang Jakarta Selatan', divisi: '' });
   const [documentId, setDocumentId] = useState(null);
@@ -24,6 +34,21 @@ export function useDocumentState() {
   const [saving, setSaving] = useState(false);
   const [insentifTotal, setInsentifTotal] = useState(null);
   const [kwitansi, setKwitansi] = useState({ penerima: 'PT. BINTANG SINAR JAYA', jumlahUang: '', keterangan: '', terbilang: '', nominal: '' });
+
+  // TOTAL OMZET tidak diisi manual: selalu persentase capaian total golongan.
+  useEffect(() => {
+    const pct = omzetAchievement(golonganRows);
+    const value = pct ? pct.toFixed(2) : '';
+    setCriteriaRows((rows) => {
+      let changed = false;
+      const next = rows.map((r) => {
+        if (r.label !== 'TOTAL OMZET' || String(r.achievement_value ?? '') === value) return r;
+        changed = true;
+        return { ...r, achievement_value: value };
+      });
+      return changed ? next : rows;
+    });
+  }, [golonganRows]);
 
   // Row ID helper (stable across re-renders via ref)
   const nextRowIdRef = { current: 1 };
@@ -44,9 +69,9 @@ export function useDocumentState() {
     setGolonganRows((current) => {
       const next = current.filter((row) => row.id !== id);
       return next.length ? next : [
-        { label: '', target: 100, achievement: '', type: 'brand', isGroup: false },
-        { label: 'TOTAL DIVISI', target: '', achievement: '', type: 'total-divisi', isGroup: true, divisi: '' },
-        { label: 'TOTAL', target: '', achievement: '', type: 'total', isGroup: true },
+        { id: 'r-default-1', label: '', target: 100, achievement: '', type: 'brand', isGroup: false },
+        { id: 'r-default-2', label: 'TOTAL DIVISI', target: '', achievement: '', type: 'total-divisi', isGroup: true, divisi: '' },
+        { id: 'r-default-3', label: 'TOTAL', target: '', achievement: '', type: 'total', isGroup: true },
       ];
     }), []);
   const addGolonganRow = useCallback((type = 'brand') => {

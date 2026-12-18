@@ -104,14 +104,22 @@ export function computeGrandTotal(rows) {
   return sumScope(rows);
 }
 
+// TOTAL OMZET tidak diisi manual: nilainya persentase capaian total golongan.
+export function omzetAchievement(rows) {
+  const grand = computeGrandTotal(rows);
+  return grand.target > 0 ? (grand.achievement / grand.target) * 100 : 0;
+}
+
 // Payload baris golongan untuk API: label + angka + id brand/principal dari master.
 // Id dipakai agregasi SPV (kelompokkan per principal/brand), jadi wajib tersimpan.
 // shortcut: Divisi disimpan sebagai prefix label "DIVISI:<nama>", Total Divisi "TOTALDIVISI:<nama>".
 export function buildGolonganRowsPayload(rows, masterData = {}) {
   const brands = masterData.brands || [];
   const principals = masterData.principals || [];
-  const byName = (list, label) =>
-    list.find((x) => (x.name || '').trim().toLowerCase() === (label || '').trim().toLowerCase());
+  // Build Maps for O(1) lookup by lowercased name
+  const brandMap = new Map((brands || []).map((b) => [(b.name || '').trim().toLowerCase(), b]));
+  const principalMap = new Map((principals || []).map((p) => [(p.name || '').trim().toLowerCase(), p]));
+  const byName = (map, label) => map.get((label || '').trim().toLowerCase());
   const filtered = (rows || []).filter((row) => row.label || row.target || row.achievement || row.divisi);
   let lastPrincipalIndex;
   return filtered.map((row, index) => {
@@ -133,11 +141,11 @@ export function buildGolonganRowsPayload(rows, masterData = {}) {
     }
     if (row.type === 'principal') {
       lastPrincipalIndex = index;
-      const principal = byName(principals, row.label);
+      const principal = byName(principalMap, row.label);
       if (principal) result.principal_id = principal.id;
       return result;
     }
-    const brand = byName(brands, row.label);
+    const brand = byName(brandMap, row.label);
     if (brand) {
       result.brand_id = brand.id;
       result.principal_id = brand.principal_id ?? null;
