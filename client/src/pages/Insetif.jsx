@@ -915,7 +915,7 @@ export default function Insetif({
       {/* ===== DESKTOP LAYOUT ===== */}
       <div className="hidden lg:flex lg:flex-col lg:min-h-screen">
         {/* Page Header + Top Filter Bar */}
-        <header className="sticky top-0 z-10 bg-[var(--bg)] border-b border-[var(--line)] px-0 py-2">
+        <header className="bg-[var(--bg)] border-b border-[var(--line)] px-0 py-2">
           <div className="max-w-full">
             <div className="flex items-center justify-between gap-4 mb-2">
               <div>
@@ -1397,7 +1397,7 @@ export default function Insetif({
         >
           <div className="p-4 pb-20">
             <div className="card bg-white border border-[var(--line)] rounded-[var(--radius)] shadow-[var(--shadow)] overflow-hidden flex flex-col h-full min-h-[calc(100vh-32px)]">
-              <header className="flex items-center justify-between gap-4 px-4 py-3 border-b border-[var(--line)] bg-[var(--bg)] sticky top-0 z-10">
+              <header className="flex items-center justify-between gap-4 px-4 py-3 border-b border-[var(--line)] bg-[var(--bg)]">
                 <Button
                   variant="ghost"
                   size="sm"
