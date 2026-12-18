@@ -9,6 +9,7 @@ import { branchRegionIds, cityOf } from '../lib/orgTree';
 import { docMatchesYear } from '../lib/docFilters';
 import { apiMonthsInRange } from '../lib/period';
 import { fmtNum } from '../lib/format';
+import { divisiColor } from '../lib/divisiColor';
 import { canCreateDocument } from '../access';
 
 const parseMoney = (v) => { if (!v && v !== 0) return null; const n = Number(v); return Number.isFinite(n) ? n : null; };
@@ -39,21 +40,6 @@ const MATRIX_CRITERIA_ORDER = [
   'GOLONGAN PRODUK',
   'GOL YG GUGUR KURANG DARI 50%',
 ];
-
-// Satu warna per divisi, dipilih deterministik dari nama (divisi campur tetap kebaca).
-const DIVISI_COLORS = [
-  { bg: '#E7F3EC', fg: '#1D5A45', dot: '#2F8064' },
-  { bg: '#EAF1FB', fg: '#1D3F73', dot: '#3B6FB5' },
-  { bg: '#FDF1E4', fg: '#8A4A0E', dot: '#C77A25' },
-  { bg: '#F5EBFA', fg: '#5B2C77', dot: '#8E5BB0' },
-  { bg: '#FBEDEE', fg: '#8A2732', dot: '#C4535F' },
-  { bg: '#EEF0E5', fg: '#4E5A1B', dot: '#7C8B33' },
-];
-const divisiColor = (name) => {
-  let h = 0;
-  for (const ch of String(name || '')) h = (h * 31 + ch.charCodeAt(0)) % 997;
-  return DIVISI_COLORS[h % DIVISI_COLORS.length];
-};
 
 function EmptyState({ title, copy }) {
   return (
@@ -102,6 +88,7 @@ export default function Dashboard({ documents = [], user, positions = [], master
     return () => { alive = false; };
   }, []);
 
+  const divisionList = masterData.divisions || [];
   const regions = useMemo(() => (masterData.regions || []).filter((r) => r.is_active !== 0), [masterData.regions]);
   const branches = useMemo(() => (masterData.branches || []).filter((b) => b.is_active !== 0), [masterData.branches]);
 
@@ -199,27 +186,23 @@ export default function Dashboard({ documents = [], user, positions = [], master
       .sort((a, b) => rank(a) - rank(b));
   }, [detailById]);
 
-  // Kelompokkan per divisi lalu per orang. Satu orang bisa punya banyak dokumen (per bulan).
-  const matrixGroups = useMemo(() => {
-    const groups = new Map();
+  // Satu blok per sales dengan semua tag divisinya. Satu sales hanya punya satu
+  // dokumen per periode, jadi memecah per divisi memecah satu orang jadi dua.
+  const matrixPeople = useMemo(() => {
+    const people = new Map();
     filteredDocs.forEach((d) => {
-      const divisi = String(d.divisi || 'TANPA DIVISI').trim().toUpperCase();
       const name = d.salesman || '-';
-      if (!groups.has(divisi)) groups.set(divisi, new Map());
-      const people = groups.get(divisi);
       if (!people.has(name)) people.set(name, []);
       people.get(name).push(d);
     });
-    return [...groups.entries()]
-      .map(([divisi, people]) => ({
-        divisi,
-        people: [...people.entries()]
-          .map(([name, list]) => ({ name, docs: list }))
-          // SPV dulu, Sales sesudahnya; nama alfabetis di dalam jenis yang sama.
-          .sort((a, b) => kindRank(a.docs) - kindRank(b.docs) || a.name.localeCompare(b.name)),
+    return [...people.entries()]
+      .map(([name, docs]) => ({
+        name,
+        docs,
+        divisis: [...new Set(docs.map((d) => String(d.divisi || 'TANPA DIVISI').trim().toUpperCase()))].sort(),
       }))
-      // Grup divisi yang punya SPV tampil lebih dulu, lalu alfabetis.
-      .sort((a, b) => kindRank(a.people[0].docs) - kindRank(b.people[0].docs) || a.divisi.localeCompare(b.divisi));
+      // SPV dulu, Sales sesudahnya; nama alfabetis di dalam jenis yang sama.
+      .sort((a, b) => kindRank(a.docs) - kindRank(b.docs) || a.name.localeCompare(b.name));
   }, [filteredDocs]);
 
   const monthKeys = useMemo(
@@ -342,7 +325,7 @@ export default function Dashboard({ documents = [], user, positions = [], master
         <div className="flex flex-wrap items-center gap-1.5 mb-3" aria-label="Filter divisi">
           <span className="text-[11px] font-semibold text-ink-500 mr-1">Divisi</span>
           {divisiOptions.map((name) => {
-            const c = divisiColor(name);
+            const c = divisiColor(name, divisionList);
             const on = divisiFilter.includes(name);
             return (
               <button
@@ -390,17 +373,9 @@ export default function Dashboard({ documents = [], user, positions = [], master
                 ))}
               </div>
             </div>
-            {matrixGroups.length ? matrixGroups.map((group) => {
-              const c = divisiColor(group.divisi);
-              return (
-                <section key={group.divisi} className="matrix-group" aria-label={`Divisi ${group.divisi}`}>
-                  <div className="matrix-group-head">
-                    <span className="div-tag" style={{ background: c.bg, color: c.fg, borderColor: c.dot }}>
-                      <span className="chip-dot" style={{ background: c.dot }} />{group.divisi}
-                    </span>
-                    <span className="matrix-note">{group.people.length} orang</span>
-                  </div>
-                  {group.people.map((person) => {
+            {matrixPeople.length ? (
+              <section className="matrix-group" aria-label="Ringkasan per sales">
+                {matrixPeople.map((person) => {
                     const monthDoc = new Map();
                     person.docs.forEach((d) => {
                       if (d.doc_kind === 'spv') {
@@ -413,7 +388,7 @@ export default function Dashboard({ documents = [], user, positions = [], master
                     const kindStyle = kind === 'SPV'
                       ? { bg: '#E8EEFD', fg: '#1D4ED8', border: '#A9BEEF', dot: '#1D4ED8' }
                       : { bg: '#E7F4EE', fg: '#0C5848', border: '#9CC9B8', dot: '#1F6B50' };
-                    const personKey = `${group.divisi}|${person.name}`;
+                    const personKey = person.name;
                     const collapsed = collapsedPeople.has(personKey);
                     return (
                       <article key={person.name} className="matrix-block">
@@ -433,9 +408,14 @@ export default function Dashboard({ documents = [], user, positions = [], master
                           <span className="div-tag" style={{ background: kindStyle.bg, color: kindStyle.fg, borderColor: kindStyle.border }}>
                             <span className="chip-dot" style={{ background: kindStyle.dot }} />{kind}
                           </span>
-                          <span className="div-tag" style={{ background: c.bg, color: c.fg, borderColor: c.dot }}>
-                            <span className="chip-dot" style={{ background: c.dot }} />{group.divisi}
-                          </span>
+                          {person.divisis.map((divisi) => {
+                            const c = divisiColor(divisi, divisionList);
+                            return (
+                              <span key={divisi} className="div-tag" style={{ background: c.bg, color: c.fg, borderColor: c.dot }}>
+                                <span className="chip-dot" style={{ background: c.dot }} />{divisi}
+                              </span>
+                            );
+                          })}
                           <span className="matrix-meta">{branchNameOf(person.docs[0])} · {person.docs.length} dokumen · Total insentif 1 tahun: {rp(person.docs.reduce((s, d) => s + Number(d.insentif_total || 0), 0))}</span>
                           <span className="matrix-head-chevron" style={{ transform: collapsed ? 'rotate(-90deg)' : 'rotate(0deg)' }} aria-hidden="true"><ChevronDown size={16} /></span>
                         </button>
@@ -447,7 +427,7 @@ export default function Dashboard({ documents = [], user, positions = [], master
                                 <th>Kriteria</th>
                                 {MONTH_LABELS.map((m, mi) => {
                                   const doc = monthDoc.get(monthKeys[mi]);
-                                  return <th key={m} className={`has-doc${hoverMonthCol === `${group.divisi}|${person.name}|${mi}` ? ' col-hover' : ''}`} onMouseEnter={() => setHoverMonthCol(`${group.divisi}|${person.name}|${mi}`)}>{doc ? matrixDocCell(doc, m, m) : matrixEmptyCell(m, m)}</th>;
+                                  return <th key={m} className={`has-doc${hoverMonthCol === `${person.name}|${mi}` ? ' col-hover' : ''}`} onMouseEnter={() => setHoverMonthCol(`${person.name}|${mi}`)}>{doc ? matrixDocCell(doc, m, m) : matrixEmptyCell(m, m)}</th>;
                                 })}
                               </tr>
                             </thead>
@@ -457,7 +437,7 @@ export default function Dashboard({ documents = [], user, positions = [], master
                                   <td title={label}>{CRITERIA_SHORT[label] || label}</td>
                                   {monthKeys.map((mk, mi) => {
                                     const doc = monthDoc.get(mk);
-                                    return <td key={mk} className={`matrix-cell has-doc${hoverMonthCol === `${group.divisi}|${person.name}|${mi}` ? ' col-hover' : ''}`} onMouseEnter={() => setHoverMonthCol(`${group.divisi}|${person.name}|${mi}`)}>{doc ? matrixDocCell(doc, MONTH_LABELS[mi], matrixCell(doc, label)) : matrixEmptyCell(MONTH_LABELS[mi], formatMode === 'check' ? gugurMark() : '')}</td>;
+                                    return <td key={mk} className={`matrix-cell has-doc${hoverMonthCol === `${person.name}|${mi}` ? ' col-hover' : ''}`} onMouseEnter={() => setHoverMonthCol(`${person.name}|${mi}`)}>{doc ? matrixDocCell(doc, MONTH_LABELS[mi], matrixCell(doc, label)) : matrixEmptyCell(MONTH_LABELS[mi], formatMode === 'check' ? gugurMark() : '')}</td>;
                                   })}
                                 </tr>
                               ))}
@@ -465,7 +445,7 @@ export default function Dashboard({ documents = [], user, positions = [], master
                                 <td>Insentif yang didapat</td>
                                 {monthKeys.map((mk, mi) => {
                                   const doc = monthDoc.get(mk);
-                                  return <td key={mk} className={`matrix-cell num has-doc${hoverMonthCol === `${group.divisi}|${person.name}|${mi}` ? ' col-hover' : ''}`} onMouseEnter={() => setHoverMonthCol(`${group.divisi}|${person.name}|${mi}`)}>{doc ? matrixDocCell(doc, MONTH_LABELS[mi], rp(doc.insentif_total)) : matrixEmptyCell(MONTH_LABELS[mi], rp(0))}</td>;
+                                  return <td key={mk} className={`matrix-cell num has-doc${hoverMonthCol === `${person.name}|${mi}` ? ' col-hover' : ''}`} onMouseEnter={() => setHoverMonthCol(`${person.name}|${mi}`)}>{doc ? matrixDocCell(doc, MONTH_LABELS[mi], rp(doc.insentif_total)) : matrixEmptyCell(MONTH_LABELS[mi], rp(0))}</td>;
                                 })}
                               </tr>
                             </tbody>
@@ -474,10 +454,9 @@ export default function Dashboard({ documents = [], user, positions = [], master
                         )}
                       </article>
                     );
-                  })}
-                </section>
-              );
-            }) : <EmptyState title="Belum ada data" copy="Dokumen sales atau SPV akan tampil di sini setelah dibuat." />}
+                })}
+              </section>
+            ) : <EmptyState title="Belum ada data" copy="Dokumen sales atau SPV akan tampil di sini setelah dibuat." />}
           </div>
       </article>
 

@@ -19,6 +19,7 @@ export const divisions = mysqlTable('divisions', {
   id: int('id').autoincrement().primaryKey(),
   name: varchar('name', { length: 120 }).notNull(),
   code: varchar('code', { length: 20 }),
+  color: varchar('color', { length: 10 }),
   isActive: int('is_active').notNull().default(1),
   createdAt,
 }, (t) => [uniqueIndex('idx_divisions_name').on(t.name), uniqueIndex('idx_divisions_code').on(t.code)]);

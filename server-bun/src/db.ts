@@ -74,6 +74,12 @@ export async function seedDatabase(): Promise<void> {
     }
   }
 
+  // Warna tag divisi (opsional, #RRGGBB).
+  try { await db.execute(sql`ALTER TABLE divisions ADD COLUMN color VARCHAR(10)`); } catch (err: any) {
+    const errno = err?.errno ?? err?.cause?.errno;
+    if (errno !== 1060) console.warn('[seed] kolom divisions.color belum bisa dibuat:', err?.code || err?.message);
+  }
+
   for (const name of ['Default', 'Sales', 'SPV', 'BM']) {
     await db.insert(documentFormats).ignore().values({ name, version: '1', active: 1 });
   }

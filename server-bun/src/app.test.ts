@@ -230,6 +230,26 @@ describe('server Bun + Elysia + MariaDB', () => {
     expect(body.division.name).toBe('DIVISI UJI');
   });
 
+  it('divisi menyimpan warna tag', async () => {
+    const res = await authed('/api/master-data/divisions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-csrf-token': csrf },
+      body: JSON.stringify({ name: 'DIVISI WARNA', color: '#C2410C' }),
+    });
+    expect(res.status).toBe(201);
+    const list = await authed('/api/master-data');
+    const body = await list.json() as any;
+    const d = body.divisions.find((x: any) => x.name === 'DIVISI WARNA');
+    expect(d.color).toBe('#C2410C');
+
+    const bad = await authed('/api/master-data/divisions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-csrf-token': csrf },
+      body: JSON.stringify({ name: 'DIVISI WARNA SALAH', color: 'merah' }),
+    });
+    expect(bad.status).toBe(400);
+  });
+
   it('rute AGLiS sudah tidak ada', async () => {
     const res = await authed('/api/aglis/criteria-filtered');
     expect(res.status).toBe(404);

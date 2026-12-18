@@ -62,6 +62,7 @@ CREATE TABLE `divisions` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`name` varchar(120) NOT NULL,
 	`code` varchar(20),
+	`color` varchar(10),
 	`is_active` int NOT NULL DEFAULT 1,
 	`created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
 	CONSTRAINT `divisions_id` PRIMARY KEY(`id`),

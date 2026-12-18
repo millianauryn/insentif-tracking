@@ -226,7 +226,7 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
 
   const openCreateForm = (key) => {
     const defaults = {
-      division: { name: '', code: '' },
+      division: { name: '', code: '', color: '' },
       principal: { name: '', code: '', address: '', division_id: '' },
       brand: { principal_id: '', name: '' },
       region: { name: '' },
@@ -257,8 +257,8 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
     try {
       const { _tab, _isNew, id, ...payload } = masterForm;
       if (_tab === 'division') {
-        if (_isNew) await createDivision({ name: payload.name.trim(), code: payload.code?.trim() || null });
-        else await updateDivision(id, { name: payload.name.trim(), code: payload.code?.trim() || null, is_active: payload.is_active ? 1 : 0 });
+        if (_isNew) await createDivision({ name: payload.name.trim(), code: payload.code?.trim() || null, color: payload.color?.trim() || null });
+        else await updateDivision(id, { name: payload.name.trim(), code: payload.code?.trim() || null, color: payload.color?.trim() || null, is_active: payload.is_active ? 1 : 0 });
       } else if (_tab === 'principal') {
         if (_isNew) await createPrincipal({ name: payload.name.trim(), code: payload.code?.trim() || null, address: payload.address?.trim() || null, division_id: payload.division_id ? Number(payload.division_id) : null });
         else await updatePrincipal(id, { name: payload.name.trim(), code: payload.code?.trim() || null, address: payload.address?.trim() || null, division_id: payload.division_id ? Number(payload.division_id) : null, is_active: payload.is_active ? 1 : 0 });
@@ -515,6 +515,25 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
             <label className="label">Kode</label>
             <input className="input" value={form.code || ''} onChange={(e) => handleMasterFormChange('code', e.target.value)} placeholder="Contoh: PB" maxLength={10} />
           </div>
+          <div>
+            <label className="label">Warna Tag</label>
+            <div className="flex items-center gap-2">
+              <input
+                type="color"
+                aria-label="Warna tag divisi"
+                value={/^#[0-9a-fA-F]{6}$/.test(form.color || '') ? form.color : '#1F6B50'}
+                onChange={(e) => handleMasterFormChange('color', e.target.value.toUpperCase())}
+                className="h-9 w-12 shrink-0 cursor-pointer rounded border border-[var(--line)] bg-white p-0.5"
+              />
+              <input
+                className="input flex-1"
+                value={form.color || ''}
+                onChange={(e) => handleMasterFormChange('color', e.target.value)}
+                placeholder="#1F6B50 (kosong = otomatis)"
+                maxLength={7}
+              />
+            </div>
+          </div>
           {form._isNew ? null : (
             <label className="akun-toggle flex items-center gap-2 text-[13px] font-semibold text-ink-700">
               <Checkbox checked={!!form.is_active} onCheckedChange={(value) => handleMasterFormChange('is_active', value)} />
@@ -711,7 +730,11 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
             }
           } : undefined}
         >
-          <span className={`master-dot ${isActive ? 'on' : ''}`} aria-hidden="true" />
+          <span
+            className={`master-dot ${isActive ? 'on' : ''}`}
+            style={tab === 'division' && item.color ? { background: item.color } : undefined}
+            aria-hidden="true"
+          />
           <div className="master-main">
             <p className="master-name">{item.name}</p>
             {subtitle && <p className="master-sub">{subtitle}</p>}
