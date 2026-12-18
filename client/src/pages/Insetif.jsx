@@ -72,11 +72,10 @@ function FullDocPreview({ doc }) {
       <div className="overflow-x-auto border border-[var(--line)] rounded-lg">
         <table className="w-full table-fixed text-[10.5px] leading-[1.25]">
           <colgroup>
-            <col className="w-[36%]" />
-            <col />
-            <col className="w-[16%]" />
-            <col className="w-[16%]" />
-            <col className="w-[50px]" />
+            <col className="w-[44%]" />
+            <col className="w-[18%]" />
+            <col className="w-[20%]" />
+            <col className="w-[18%]" />
           </colgroup>
           <thead>
             <tr className="bg-[#e8eef3] text-left">
@@ -84,7 +83,6 @@ function FullDocPreview({ doc }) {
               <th className="border border-[var(--line)] px-1 py-0.5 text-right break-words">TARGET</th>
               <th className="border border-[var(--line)] px-1 py-0.5 text-right break-words">TERCAPAI (%)</th>
               <th className="border border-[var(--line)] px-1 py-0.5 break-words">KET</th>
-              <th className="border border-[var(--line)] px-1 py-0.5" aria-label="Aksi" />
             </tr>
           </thead>
           <tbody>
@@ -95,7 +93,7 @@ function FullDocPreview({ doc }) {
               if (divisiRow) {
                 return (
                   <tr key={r.id} className="bg-[#f3e2c7] font-bold">
-                    <td colSpan={5} className="border border-[var(--line)] px-1.5 py-1 text-center">{label}</td>
+                    <td colSpan={4} className="border border-[var(--line)] px-1.5 py-1 text-center">{label}</td>
                   </tr>
                 );
               }
@@ -107,13 +105,12 @@ function FullDocPreview({ doc }) {
                   <td className="border border-[var(--line)] px-1.5 py-1 text-right whitespace-nowrap">{fmtNum(r.target)}</td>
                   <td className="border border-[var(--line)] px-1.5 py-1 text-right whitespace-nowrap">{Number(r.target) > 0 ? `${pct.toFixed(0)}%` : ''}</td>
                   <td className="border border-[var(--line)] px-1.5 py-1 whitespace-nowrap">{ket}</td>
-                  <td />
                 </tr>
               );
             })}
             {!golongan.length && (
               <tr>
-                <td colSpan={5} className="border border-[var(--line)] px-1.5 py-2 text-center text-[var(--ink-3)]">Golongan kosong.</td>
+                <td colSpan={4} className="border border-[var(--line)] px-1.5 py-2 text-center text-[var(--ink-3)]">Golongan kosong.</td>
               </tr>
             )}
           </tbody>
