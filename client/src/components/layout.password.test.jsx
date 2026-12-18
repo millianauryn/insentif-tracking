@@ -3,9 +3,9 @@ import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import Layout from './Layout';
 
-// Shell baru: Floating Pill di atas, tanpa sidebar kiri.
-// Aksi akun (ganti password, keluar) ada di popover "Menu akun" yang tertutup
-// secara default, jadi SSR hanya membuktikan trigger dan atribut aksesibilitasnya.
+// Shell: topbar slim (hamburger, brand, breadcrumb, jam, avatar) + slide-over
+// drawer dari kiri. Drawer selalu ter-mount (animasi translate), tertutup default.
+// Aksi akun (ganti password, keluar) ada di dalam drawer.
 
 const authState = vi.hoisted(() => ({ user: null }));
 
@@ -35,19 +35,30 @@ function renderLayout(user, path = '/dashboard') {
   );
 }
 
-describe('Shell Pill — navigasi utama', () => {
+describe('Shell Topbar + Drawer', () => {
   beforeEach(() => {
     authState.user = null;
   });
 
-  it('superadmin melihat brand dan semua menu', () => {
-    const html = renderLayout({ id: 1, username: 'super', role: 'superadmin', page_access: allPages });
-    expect(html).toContain('aria-label="Navigasi utama"');
+  it('topbar punya hamburger, brand, breadcrumb, jam, dan avatar', () => {
+    const html = renderLayout({ id: 1, username: 'super', role: 'superadmin', page_access: allPages }, '/dashboard');
+    expect(html).toContain('aria-label="Buka menu"');
+    expect(html).toContain('aria-haspopup="dialog"');
     expect(html).toContain('Insetive Tracking');
     expect(html).toContain('Dashboard');
-    expect(html).toContain('Analisa Dokumen');
+    expect(html).toContain('aria-label="Waktu sekarang');
+    expect(html).toContain('aria-label="Menu akun"');
+  });
+
+  it('drawer tertutup secara default dan berisi menu serta aksi akun', () => {
+    const html = renderLayout({ id: 1, username: 'super', role: 'superadmin', page_access: allPages });
+    expect(html).toContain('role="dialog"');
+    expect(html).toContain('-translate-x-full');
+    expect(html).toContain('Menu utama');
     expect(html).toContain('Inputan Dokumen');
     expect(html).toContain('Data Master');
+    expect(html).toContain('Ganti password');
+    expect(html).toContain('Keluar');
   });
 
   it('observer tanpa halaman dokumen tidak melihat Inputan Dokumen dan Data Master', () => {
@@ -60,27 +71,7 @@ describe('Shell Pill — navigasi utama', () => {
 
   it('menu aktif diberi aria-current="page"', () => {
     const html = renderLayout({ id: 1, username: 'super', role: 'superadmin', page_access: allPages }, '/dashboard');
-    expect(html).toMatch(/aria-current="page"[^>]*>Dashboard|Dashboard<\/a>/);
     expect((html.match(/aria-current="page"/g) || []).length).toBeGreaterThanOrEqual(1);
-  });
-});
-
-describe('Shell Pill — akun dan aksesibilitas', () => {
-  beforeEach(() => {
-    authState.user = null;
-  });
-
-  it('trigger akun punya label, aria-haspopup, dan aria-expanded', () => {
-    const html = renderLayout({ id: 7, username: 'admin', role: 'superadmin', page_access: allPages });
-    expect(html).toContain('aria-label="Menu akun"');
-    expect(html).toMatch(/aria-label="Menu akun"[^>]*aria-haspopup="menu"/);
-    expect(html).toMatch(/aria-expanded="false"/);
-  });
-
-  it('tidak ada lagi sidebar kiri', () => {
-    const html = renderLayout({ id: 1, username: 'super', role: 'superadmin', page_access: allPages });
-    expect(html).not.toContain('<aside');
-    expect(html).not.toContain('sidebar-edge-btn');
   });
 
   it('footer copyright tetap ada', () => {

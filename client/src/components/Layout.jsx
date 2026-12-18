@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { Button } from './ui/button';
 import Modal from './Modal';
-import { ChevronDown, Clock, Eye, EyeOff, Lock, LogOut, Menu } from 'lucide-react';
+import { ChevronDown, Clock, Eye, EyeOff, Lock, LogOut, Menu, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { canOpenPage, firstOpenPage, PAGE_ORDER } from '../access';
 import pbgLogo from '../assets/logo-pbg.png';
@@ -34,230 +34,22 @@ function LiveClock() {
 
   return (
     <span
-      className="hidden items-center gap-1.5 whitespace-nowrap text-[11.5px] text-ink-400 sm:inline-flex"
+      className="hidden items-center gap-1.5 whitespace-nowrap text-[11.5px] text-ink-400 md:inline-flex"
       aria-label={`Waktu sekarang ${tanggal} ${jam}`}
     >
       <Clock size={12} className="shrink-0" aria-hidden="true" />
-      <span className="hidden md:inline">{tanggal}</span>
-      <span className="hidden text-ink-300 md:inline" aria-hidden="true">·</span>
+      <span>{tanggal}</span>
+      <span className="text-ink-300" aria-hidden="true">·</span>
       <span className="font-mono text-[12px] font-semibold tabular-nums text-ink-600">{jam}</span>
     </span>
   );
 }
 
-// Navigasi utama sebagai pill melayang di tengah atas. Menggantikan sidebar
-// kiri; semua tujuan dan aksi akun yang lama tetap sama.
-function PillNav({ onChangePassword }) {
-  const { user, logout } = useAuth();
-  const navigate = useNavigate();
-  const location = useLocation();
-  const [docOpen, setDocOpen] = useState(false);
-  const [accountOpen, setAccountOpen] = useState(false);
-  const [mobileOpen, setMobileOpen] = useState(false);
-  const [scrolled, setScrolled] = useState(false);
-  const rootRef = useRef(null);
-
-  const isSuper = user?.role === 'superadmin';
-  const docChildren = DOC_CHILDREN.filter((c) => canOpenPage(user, c.page));
-  const docActive = location.pathname.startsWith('/documents');
-  const initial = String(user?.name || user?.username || '?').trim().charAt(0).toUpperCase();
-
-  const closePopovers = () => { setDocOpen(false); setAccountOpen(false); setMobileOpen(false); };
-
-  // Popover tertutup saat klik di luar pill atau menekan Escape.
-  useEffect(() => {
-    const onPointer = (e) => { if (rootRef.current && !rootRef.current.contains(e.target)) closePopovers(); };
-    const onKey = (e) => { if (e.key === 'Escape') closePopovers(); };
-    document.addEventListener('mousedown', onPointer);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onPointer);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, []);
-
-  // Popover tidak terbawa ke halaman lain.
-  useEffect(() => { closePopovers(); }, [location.pathname, location.search]);
-
-  // Efek scroll halus: pill lebih tegas saat konten tabel lewat di belakangnya.
-  useEffect(() => {
-    const scroller = document.querySelector('.app-main-scroll');
-    if (!scroller) return undefined;
-    const onScroll = () => setScrolled(scroller.scrollTop > 8);
-    onScroll();
-    scroller.addEventListener('scroll', onScroll, { passive: true });
-    return () => scroller.removeEventListener('scroll', onScroll);
-  }, []);
-
-  const pillClass = (active) => `inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-full px-3 text-[12.5px] font-semibold transition-colors ${
-    active ? 'bg-emerald-50 text-emerald-800' : 'text-ink-600 hover:bg-slate-100 hover:text-ink-900'
-  }`;
-  const menuItemClass = 'flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[12.5px] font-semibold text-ink-700 transition-colors hover:bg-slate-100';
-
-  return (
-    <div className="fixed left-1/2 top-3 z-40 w-fit max-w-[calc(100vw-2rem)] -translate-x-1/2">
-      <nav
-        ref={rootRef}
-        aria-label="Navigasi utama"
-        className={`flex h-[52px] items-center gap-1 rounded-full border bg-white/90 px-2 backdrop-blur-md transition-shadow duration-200 ${
-          scrolled ? 'border-slate-300/80 shadow-xl shadow-slate-900/10' : 'border-slate-200/80 shadow-lg shadow-slate-900/5'
-        }`}
-      >
-        {/* Kiri: brand */}
-        <Link to="/dashboard" className="flex shrink-0 items-center gap-2 rounded-full py-1 pl-1 pr-1.5" aria-label="Insetive Tracking, ke Dashboard">
-          <img src={pbgLogo} alt="" className="h-8 w-8 rounded-full object-contain" />
-          <span className="hidden whitespace-nowrap text-[12.5px] font-extrabold tracking-[-0.015em] text-ink-900 xl:inline">Insetive Tracking</span>
-        </Link>
-
-        <span className="mx-0.5 hidden h-5 w-px bg-slate-200 lg:block" aria-hidden="true" />
-
-        {/* Tengah: menu utama (desktop) */}
-        <div className="hidden items-center gap-0.5 lg:flex">
-          {NAV.filter((item) => canOpenPage(user, item.page)).map((item) => {
-            const active = item.end ? location.pathname === item.to : location.pathname.startsWith(item.to);
-            return (
-              <NavLink
-                key={item.label}
-                to={item.to}
-                className={pillClass(active)}
-                aria-current={active ? 'page' : undefined}
-              >
-                {item.label}
-              </NavLink>
-            );
-          })}
-
-          {docChildren.length > 0 && (
-            <div className="relative">
-              <button
-                type="button"
-                className={pillClass(docActive)}
-                aria-haspopup="menu"
-                aria-expanded={docOpen}
-                aria-current={docActive ? 'page' : undefined}
-                onClick={() => { setDocOpen((v) => !v); setAccountOpen(false); setMobileOpen(false); }}
-              >
-                Inputan Dokumen
-                <ChevronDown size={13} aria-hidden="true" style={{ transform: docOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s' }} />
-              </button>
-              {docOpen && (
-                <div role="menu" aria-label="Inputan Dokumen" className="absolute left-0 top-full z-50 mt-2 w-44 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl">
-                  {docChildren.map((child) => (
-                    <NavLink
-                      key={child.to}
-                      to={child.to}
-                      role="menuitem"
-                      aria-current={location.pathname === child.to ? 'page' : undefined}
-                      className={({ isActive }) => `flex items-center justify-between rounded-lg px-2.5 py-2 text-[12.5px] font-semibold transition-colors ${
-                        isActive ? 'bg-emerald-50 text-emerald-800' : 'text-ink-700 hover:bg-slate-100'
-                      }`}
-                    >
-                      {child.label}
-                    </NavLink>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          {isSuper && canOpenPage(user, 'master') && (
-            <NavLink
-              to="/master"
-              className={pillClass(location.pathname.startsWith('/master'))}
-              aria-current={location.pathname.startsWith('/master') ? 'page' : undefined}
-            >
-              Data Master
-            </NavLink>
-          )}
-        </div>
-
-        {/* Tengah: hamburger di layar kecil */}
-        <div className="relative lg:hidden">
-          <button
-            type="button"
-            aria-label="Buka menu"
-            aria-haspopup="menu"
-            aria-expanded={mobileOpen}
-            onClick={() => { setMobileOpen((v) => !v); setDocOpen(false); setAccountOpen(false); }}
-            className="grid h-8 w-8 place-items-center rounded-full text-ink-600 transition-colors hover:bg-slate-100 hover:text-ink-900"
-          >
-            <Menu size={17} aria-hidden="true" />
-          </button>
-          {mobileOpen && (
-            <div role="menu" aria-label="Menu utama" className="absolute left-0 top-full z-50 mt-2 w-56 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl">
-              {NAV.filter((item) => canOpenPage(user, item.page)).map((item) => (
-                <NavLink key={item.label} to={item.to} role="menuitem" className={menuItemClass}>{item.label}</NavLink>
-              ))}
-              {docChildren.length > 0 && (
-                <>
-                  <p className="px-2.5 pb-1 pt-2 text-[10px] font-bold uppercase tracking-[0.05em] text-ink-400">Inputan Dokumen</p>
-                  {docChildren.map((child) => (
-                    <NavLink key={child.to} to={child.to} role="menuitem" className={menuItemClass}>{child.label}</NavLink>
-                  ))}
-                </>
-              )}
-              {isSuper && canOpenPage(user, 'master') && (
-                <NavLink to="/master" role="menuitem" className={menuItemClass}>Data Master</NavLink>
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* Kanan: akun */}
-        <span className="mx-0.5 h-5 w-px bg-slate-200" aria-hidden="true" />
-        <div className="relative">
-          <button
-            type="button"
-            aria-label="Menu akun"
-            aria-haspopup="menu"
-            aria-expanded={accountOpen}
-            onClick={() => { setAccountOpen((v) => !v); setDocOpen(false); setMobileOpen(false); }}
-            className="flex items-center gap-1.5 rounded-full py-1 pl-1 pr-1.5 transition-colors hover:bg-slate-100"
-          >
-            <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full border border-emerald-200 bg-emerald-50 text-[11px] font-bold text-emerald-800" aria-hidden="true">
-              {initial}
-            </span>
-            <span className="hidden max-w-[90px] truncate text-[12px] font-semibold text-ink-700 sm:inline">
-              {user?.name || user?.username}
-            </span>
-            <ChevronDown size={12} className="text-ink-400" aria-hidden="true" />
-          </button>
-          {accountOpen && (
-            <div role="menu" aria-label="Menu akun" className="absolute right-0 top-full z-50 mt-2 w-60 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
-              <div className="border-b border-slate-100 px-3.5 py-2.5">
-                <p className="truncate text-[12.5px] font-bold text-ink-900">{user?.name || user?.username || 'Pengguna'}</p>
-                <p className="truncate text-[10.5px] font-semibold uppercase tracking-[0.04em] text-ink-400">{user?.role || '-'}</p>
-              </div>
-              <div className="p-1.5">
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => { setAccountOpen(false); onChangePassword?.(); }}
-                  className={menuItemClass}
-                >
-                  <Lock size={14} className="shrink-0 text-ink-500" aria-hidden="true" />
-                  Ganti password
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={async () => { setAccountOpen(false); await logout(); navigate('/login'); }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[12.5px] font-semibold text-rose-600 transition-colors hover:bg-rose-50"
-                >
-                  <LogOut size={14} className="shrink-0" aria-hidden="true" />
-                  Keluar
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-      </nav>
-    </div>
-  );
-}
-
 export default function Layout({ title, breadcrumb = [], actions, children }) {
   const { user, logout, refreshUser } = useAuth();
+  const isSuper = user?.role === 'superadmin';
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [docOpen, setDocOpen] = useState(false);
   const [changePwdOpen, setChangePwdOpen] = useState(false);
   const [changePwdLoading, setChangePwdLoading] = useState(false);
   const [changePwdCurrent, setChangePwdCurrent] = useState('');
@@ -270,6 +62,35 @@ export default function Layout({ title, breadcrumb = [], actions, children }) {
   const [changePwdSuccess, setChangePwdSuccess] = useState('');
   const location = useLocation();
   const navigate = useNavigate();
+  const menuBtnRef = useRef(null);
+  const closeBtnRef = useRef(null);
+  const wasOpen = useRef(false);
+
+  const docChildren = DOC_CHILDREN.filter((c) => canOpenPage(user, c.page));
+  const docActive = location.pathname.startsWith('/documents');
+  const initial = String(user?.name || user?.username || '?').trim().charAt(0).toUpperCase();
+
+  // Drawer tertutup saat pindah halaman.
+  useEffect(() => setDrawerOpen(false), [location.pathname, location.search]);
+
+  // Drawer tertutup dengan Escape.
+  useEffect(() => {
+    if (!drawerOpen) return undefined;
+    const onKey = (e) => { if (e.key === 'Escape') setDrawerOpen(false); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [drawerOpen]);
+
+  // Fokus pindah ke tombol tutup saat drawer dibuka, kembali ke hamburger saat ditutup.
+  useEffect(() => {
+    if (drawerOpen) {
+      closeBtnRef.current?.focus();
+      wasOpen.current = true;
+    } else if (wasOpen.current) {
+      menuBtnRef.current?.focus();
+      wasOpen.current = false;
+    }
+  }, [drawerOpen]);
 
   // Segarkan hak akses tiap pindah halaman: perubahan matriks langsung terlihat
   // tanpa logout. Satu request ringan, hasilnya menggantikan user di context.
@@ -285,7 +106,6 @@ export default function Layout({ title, breadcrumb = [], actions, children }) {
     navigate(first ? first.path : '/no-access', { replace: true });
   }, [location.pathname, user]);
 
-  // Reset form lalu buka modal ganti password (dipakai dari menu akun).
   const openChangePassword = () => {
     setChangePwdCurrent('');
     setChangePwdNew('');
@@ -330,27 +150,54 @@ export default function Layout({ title, breadcrumb = [], actions, children }) {
     }
   };
 
+  const rowClass = (active) => `flex items-center gap-2 rounded-lg px-2.5 py-2 text-[13px] font-semibold transition-colors ${
+    active ? 'bg-emerald-50 text-emerald-800' : 'text-ink-700 hover:bg-slate-100'
+  }`;
+
   return (
     <div className="relative flex h-screen flex-col overflow-hidden">
       <a className="skip-link" href="#main-content">Lewati ke konten</a>
-      <PillNav onChangePassword={openChangePassword} />
 
-      <main id="main-content" className="app-main-scroll min-w-0 w-full max-w-full flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-4 py-4 pb-24 md:px-6 lg:py-5 lg:pb-5">
-        <div className="mx-auto w-full max-w-[1440px] pt-16">
-          {/* Sub-header tipis: breadcrumb kiri, jam live kanan */}
-          <div className="mb-3 flex items-center justify-between gap-3 border-b border-[var(--line)] pb-2 text-[11.5px] text-ink-500">
-            <p className="min-w-0 truncate">
-              <span className="font-semibold">Insetive Tracking</span>
-              {breadcrumb.map((c) => (
-                <span key={c}>
-                  <span className="mx-1 text-ink-400">›</span>
-                  <span className="font-bold text-ink-900">{c}</span>
-                </span>
-              ))}
-            </p>
-            <LiveClock />
-          </div>
+      {/* Topbar slim: hamburger + brand/breadcrumb + jam + avatar */}
+      <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border bg-white/95 px-3 backdrop-blur-sm md:px-4">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <button
+            ref={menuBtnRef}
+            type="button"
+            aria-label="Buka menu"
+            aria-haspopup="dialog"
+            aria-expanded={drawerOpen}
+            aria-controls="app-drawer"
+            onClick={() => setDrawerOpen(true)}
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-md border border-border text-ink-600 transition-colors hover:bg-slate-100 hover:text-ink-900"
+          >
+            <Menu size={16} aria-hidden="true" />
+          </button>
+          <img src={pbgLogo} alt="Pulau Baru Group" className="h-8 w-8 shrink-0 rounded-full object-contain" />
+          <p className="min-w-0 truncate text-[12.5px] text-ink-500">
+            <span className="hidden font-semibold sm:inline">Insetive Tracking</span>
+            <span className="mx-1 hidden text-ink-400 sm:inline" aria-hidden="true">›</span>
+            <span className="font-bold text-ink-900">{breadcrumb.join(' › ') || 'Dashboard'}</span>
+          </p>
+        </div>
+        <div className="flex shrink-0 items-center gap-2.5">
+          <LiveClock />
+          <button
+            type="button"
+            aria-label="Menu akun"
+            aria-haspopup="dialog"
+            aria-expanded={drawerOpen}
+            aria-controls="app-drawer"
+            onClick={() => setDrawerOpen(true)}
+            className="grid h-8 w-8 place-items-center rounded-full border border-emerald-200 bg-emerald-50 text-[11px] font-bold text-emerald-800 transition-colors hover:bg-emerald-100"
+          >
+            {initial}
+          </button>
+        </div>
+      </header>
 
+      <main id="main-content" className="app-main-scroll min-w-0 w-full max-w-full flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-4 py-4 md:px-6 md:py-5">
+        <div className="mx-auto w-full max-w-[1440px]">
           {(title || actions) && (
             <div className="mt-1 mb-5 flex flex-col flex-wrap justify-between gap-3 lg:flex-row lg:items-end">
               <h1 className="text-[22px] font-bold tracking-[-0.028em] text-ink-900 lg:text-[24px]">
@@ -366,6 +213,127 @@ export default function Layout({ title, breadcrumb = [], actions, children }) {
       <footer className="hidden px-8 pb-5 text-center text-[11.5px] text-ink-400 lg:block">
         © 2026 Insetive Tracking · Insentif Sales Management
       </footer>
+
+      {/* Drawer: selalu ter-mount untuk animasi geser, inert saat tertutup. */}
+      {drawerOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-slate-900/30 backdrop-blur-[2px]"
+          onClick={() => setDrawerOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+      <aside
+        id="app-drawer"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Menu aplikasi"
+        aria-hidden={!drawerOpen}
+        inert={!drawerOpen}
+        className={`fixed inset-y-0 left-0 z-50 flex w-[min(288px,85vw)] flex-col border-r border-border bg-white shadow-2xl transition-transform duration-200 ease-out ${
+          drawerOpen ? 'translate-x-0' : '-translate-x-full'
+        }`}
+      >
+        <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border px-3">
+          <div className="flex min-w-0 items-center gap-2">
+            <img src={pbgLogo} alt="" className="h-7 w-7 shrink-0 rounded-full object-contain" />
+            <span className="truncate text-[13.5px] font-extrabold tracking-[-0.015em] text-ink-900">Insetive Tracking</span>
+          </div>
+          <button
+            ref={closeBtnRef}
+            type="button"
+            aria-label="Tutup menu"
+            onClick={() => setDrawerOpen(false)}
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-md text-ink-500 transition-colors hover:bg-slate-100 hover:text-ink-900"
+          >
+            <X size={17} aria-hidden="true" />
+          </button>
+        </div>
+
+        <nav className="flex-1 overflow-y-auto px-2.5 py-3" aria-label="Menu utama">
+          <p className="px-2 pb-1.5 text-[10px] font-bold uppercase tracking-[0.06em] text-ink-400">Menu utama</p>
+          <div className="flex flex-col gap-0.5">
+            {NAV.filter((item) => canOpenPage(user, item.page)).map((item) => {
+              const active = item.end ? location.pathname === item.to : location.pathname.startsWith(item.to);
+              return (
+                <NavLink key={item.label} to={item.to} className={rowClass(active)} aria-current={active ? 'page' : undefined}>
+                  {item.label}
+                </NavLink>
+              );
+            })}
+
+            {docChildren.length > 0 && (
+              <div>
+                <button
+                  type="button"
+                  aria-expanded={docOpen}
+                  onClick={() => setDocOpen((v) => !v)}
+                  className={`${rowClass(docActive)} w-full justify-between`}
+                >
+                  <span>Inputan Dokumen</span>
+                  <ChevronDown size={14} aria-hidden="true" style={{ transform: docOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s' }} />
+                </button>
+                {docOpen && (
+                  <div className="ml-3 mt-0.5 flex flex-col gap-0.5 border-l border-[var(--line)] pl-2">
+                    {docChildren.map((child) => (
+                      <NavLink
+                        key={child.to}
+                        to={child.to}
+                        className={({ isActive }) => `rounded-md px-2.5 py-1.5 text-[12.5px] font-semibold transition-colors ${
+                          isActive ? 'bg-emerald-50 text-emerald-800' : 'text-ink-600 hover:bg-slate-100 hover:text-ink-900'
+                        }`}
+                      >
+                        {child.label}
+                      </NavLink>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {isSuper && canOpenPage(user, 'master') && (
+              <NavLink
+                to="/master"
+                className={rowClass(location.pathname.startsWith('/master'))}
+                aria-current={location.pathname.startsWith('/master') ? 'page' : undefined}
+              >
+                Data Master
+              </NavLink>
+            )}
+          </div>
+        </nav>
+
+        <div className="shrink-0 border-t border-border p-3">
+          <div className="flex items-center gap-2.5">
+            <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-emerald-200 bg-emerald-50 text-[11px] font-bold text-emerald-800" aria-hidden="true">
+              {initial}
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-[12.5px] font-bold text-ink-900">{user?.name || user?.username || 'Pengguna'}</p>
+              <p className="truncate text-[10.5px] font-semibold uppercase tracking-[0.04em] text-ink-400">{user?.role || '-'}</p>
+            </div>
+            <Button
+              aria-label="Ganti password saya"
+              title="Ganti password saya"
+              size="icon-sm"
+              variant="ghost"
+              onClick={openChangePassword}
+              className="text-ink-500 hover:bg-black/5"
+            >
+              <Lock size={15} />
+            </Button>
+            <Button
+              aria-label="Keluar"
+              title="Keluar"
+              size="icon-sm"
+              variant="ghost"
+              onClick={async () => { await logout(); navigate('/login'); }}
+              className="text-ink-500 hover:bg-black/5 hover:text-[#e11d48]"
+            >
+              <LogOut size={15} />
+            </Button>
+          </div>
+        </div>
+      </aside>
 
       {/* Change Password Modal (self) */}
       <Modal open={changePwdOpen} onClose={() => setChangePwdOpen(false)} title="Ganti Password" subtitle="Berlaku untuk semua sesi di perangkat lain" width="max-w-md">
