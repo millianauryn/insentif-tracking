@@ -56,7 +56,7 @@ function FullDocPreview({ doc }) {
   ) : (
     <>
       <p>SALES : {doc.salesman || '-'}</p>
-      <p>PRODUK : {doc.product || '-'}</p>
+      <p>PRINCIPAL : {principalList(doc).join(', ')}</p>
     </>
   );
 
@@ -1126,8 +1126,8 @@ export default function Insetif({
                     ) : (
                       <dl className="grid grid-cols-2 gap-x-5 gap-y-4 mt-4">
                         <div className="col-span-2">
-                          <dt className="text-[11.5px] font-semibold tracking-[0.04em] uppercase text-[var(--ink-3)]">Produk</dt>
-                          <dd className="mt-1 text-[14px] font-medium text-[var(--ink)] overflow-wrap-anywhere">{activeDoc.product || '-'}</dd>
+                          <dt className="text-[11.5px] font-semibold tracking-[0.04em] uppercase text-[var(--ink-3)]">Principal</dt>
+                          <dd className="mt-1 text-[14px] font-medium text-[var(--ink)] overflow-wrap-anywhere">{principalList(activeDoc).join(', ')}</dd>
                         </div>
                         <div>
                           <dt className="text-[11.5px] font-semibold tracking-[0.04em] uppercase text-[var(--ink-3)]">Periode</dt>
