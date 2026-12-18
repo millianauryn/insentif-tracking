@@ -49,6 +49,7 @@ export default function Layout({ title, breadcrumb = [], actions, children }) {
   const { user, logout, refreshUser } = useAuth();
   const isSuper = user?.role === 'superadmin';
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
   const [docOpen, setDocOpen] = useState(false);
   const [changePwdOpen, setChangePwdOpen] = useState(false);
   const [changePwdLoading, setChangePwdLoading] = useState(false);
@@ -64,14 +65,28 @@ export default function Layout({ title, breadcrumb = [], actions, children }) {
   const navigate = useNavigate();
   const menuBtnRef = useRef(null);
   const closeBtnRef = useRef(null);
+  const accountRef = useRef(null);
   const wasOpen = useRef(false);
 
   const docChildren = DOC_CHILDREN.filter((c) => canOpenPage(user, c.page));
   const docActive = location.pathname.startsWith('/documents');
   const initial = String(user?.name || user?.username || '?').trim().charAt(0).toUpperCase();
 
-  // Drawer tertutup saat pindah halaman.
-  useEffect(() => setDrawerOpen(false), [location.pathname, location.search]);
+  // Drawer dan menu akun tertutup saat pindah halaman.
+  useEffect(() => { setDrawerOpen(false); setAccountOpen(false); }, [location.pathname, location.search]);
+
+  // Menu akun: klik di luar atau Escape menutupnya.
+  useEffect(() => {
+    if (!accountOpen) return undefined;
+    const onPointer = (e) => { if (accountRef.current && !accountRef.current.contains(e.target)) setAccountOpen(false); };
+    const onKey = (e) => { if (e.key === 'Escape') setAccountOpen(false); };
+    document.addEventListener('mousedown', onPointer);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onPointer);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [accountOpen]);
 
   // Drawer tertutup dengan Escape.
   useEffect(() => {
@@ -182,17 +197,47 @@ export default function Layout({ title, breadcrumb = [], actions, children }) {
         </div>
         <div className="flex shrink-0 items-center gap-2.5">
           <LiveClock />
-          <button
-            type="button"
-            aria-label="Menu akun"
-            aria-haspopup="dialog"
-            aria-expanded={drawerOpen}
-            aria-controls="app-drawer"
-            onClick={() => setDrawerOpen(true)}
-            className="grid h-8 w-8 place-items-center rounded-full border border-emerald-200 bg-emerald-50 text-[11px] font-bold text-emerald-800 transition-colors hover:bg-emerald-100"
-          >
-            {initial}
-          </button>
+          <div className="relative" ref={accountRef}>
+            <button
+              type="button"
+              aria-label="Menu akun"
+              aria-haspopup="menu"
+              aria-expanded={accountOpen}
+              aria-controls="account-menu"
+              onClick={() => setAccountOpen((v) => !v)}
+              className="grid h-8 w-8 place-items-center rounded-full border border-emerald-200 bg-emerald-50 text-[11px] font-bold text-emerald-800 transition-colors hover:bg-emerald-100"
+            >
+              {initial}
+            </button>
+            {accountOpen && (
+              <div id="account-menu" role="menu" aria-label="Menu akun" className="absolute right-0 top-full z-50 mt-2 w-60 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
+                <div className="border-b border-slate-100 px-3.5 py-2.5">
+                  <p className="truncate text-[12.5px] font-bold text-ink-900">{user?.name || user?.username || 'Pengguna'}</p>
+                  <p className="truncate text-[10.5px] font-semibold uppercase tracking-[0.04em] text-ink-400">{user?.role || '-'}</p>
+                </div>
+                <div className="p-1.5">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => { setAccountOpen(false); openChangePassword(); }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[12.5px] font-semibold text-ink-700 transition-colors hover:bg-slate-100"
+                  >
+                    <Lock size={14} className="shrink-0 text-ink-500" aria-hidden="true" />
+                    Ganti password
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={async () => { setAccountOpen(false); await logout(); navigate('/login'); }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[12.5px] font-semibold text-rose-600 transition-colors hover:bg-rose-50"
+                  >
+                    <LogOut size={14} className="shrink-0" aria-hidden="true" />
+                    Keluar
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </header>
 
