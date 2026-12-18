@@ -258,15 +258,11 @@ function RolePill({ label }) {
   );
 }
 
-// Dua huruf avatar dari nama sales, abaikan kata numerik ("SALES DUMMY 1" -> "SD").
-function initialsOf(name) {
-  const words = String(name || '')
-    .split(/\s+/)
-    .map((w) => w.replace(/^[^A-Za-z]+|[^A-Za-z]+$/g, ''))
-    .filter((w) => /[A-Za-z]/.test(w));
-  if (!words.length) return '?';
-  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
-  return (words[0][0] + words[1][0]).toUpperCase();
+// Produk satu dokumen bisa berisi beberapa nama dipisah koma; kartu hanya
+// menampilkan badge pertama + "+N" sisanya supaya tetap satu baris.
+function productList(doc) {
+  const parts = String(doc?.product || '').split(',').map((s) => s.trim()).filter(Boolean);
+  return parts.length ? parts : ['-'];
 }
 
 function TopFilterBar({
@@ -561,15 +557,19 @@ function DocumentCard({
 
       {/* Baris 3: produk kiri, total insentif kanan */}
       <div className="flex items-center justify-between gap-2">
-        <span className="inline-flex min-w-0 max-w-[58%] items-center gap-1 rounded border border-[var(--line)] bg-[var(--bg)] px-1.5 py-px text-[10px] font-semibold text-[var(--ink-2)]">
-          <Package size={11} className="shrink-0" aria-hidden="true" />
-          <span className="truncate">{doc.product || '-'}</span>
-        </span>
-        <span className="shrink-0 whitespace-nowrap">
-          <span className="mr-1 text-[9.5px] font-medium text-[var(--ink-3)]">Insentif</span>
-          <span className="text-[12px] font-bold tabular-nums text-[var(--primary)]">
-            {doc.insentif_total != null ? `Rp ${fmtNum(doc.insentif_total)}` : '-'}
+        <span className="inline-flex min-w-0 max-w-[58%] items-center gap-1" title={productList(doc).join(', ')}>
+          <span className="inline-flex min-w-0 items-center gap-1 rounded border border-[var(--line)] bg-[var(--bg)] px-1.5 py-px text-[10px] font-semibold text-[var(--ink-2)]">
+            <Package size={11} className="shrink-0" aria-hidden="true" />
+            <span className="truncate">{productList(doc)[0]}</span>
           </span>
+          {productList(doc).length > 1 && (
+            <span className="shrink-0 rounded border border-[var(--primary)]/30 bg-[var(--primary-soft)] px-1 py-px text-[9.5px] font-bold text-[var(--primary)]">
+              +{productList(doc).length - 1}
+            </span>
+          )}
+        </span>
+        <span className="shrink-0 whitespace-nowrap text-[12px] font-bold tabular-nums text-[var(--primary)]">
+          {doc.insentif_total != null ? `Rp ${fmtNum(doc.insentif_total)}` : '-'}
         </span>
       </div>
     </div>
@@ -1109,10 +1109,7 @@ export default function Insetif({
 
                 {/* Detail Content */}
                 <div className="flex-1 p-5 lg:p-6">
-                  <header className="flex items-center gap-3 py-2.5 mb-4">
-                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--primary)]/30 bg-[var(--primary-soft)] text-[12px] font-bold text-[var(--primary)]" aria-hidden="true">
-                      {initialsOf(activeDoc.salesman)}
-                    </span>
+                  <header className="flex items-center py-2.5 mb-4">
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2">
                         <h2 id="detailHeading" className="min-w-0 truncate text-[17px] font-bold tracking-[-0.01em] leading-tight text-[var(--ink)]">
@@ -1323,6 +1320,7 @@ export default function Insetif({
                   const pos = positionByName.get(doc.salesman);
                   const posType = doc.doc_kind === 'spv' ? 'SPV' : (pos?.position_type || '');
                   const division = doc.divisi || (doc.division_id ? divisionNameById.get(String(doc.division_id)) : '') || '';
+                  const products = productList(doc);
                   return (
                     <article
                       key={doc.id}
@@ -1363,15 +1361,19 @@ export default function Insetif({
                         {doc.wilayah && <span className="truncate">{doc.wilayah}</span>}
                       </div>
                       <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex min-w-0 max-w-[58%] items-center gap-1 rounded border border-[var(--line)] bg-[var(--bg)] px-1.5 py-px text-[10px] font-semibold text-[var(--ink-2)]">
-                          <Package size={11} className="shrink-0" aria-hidden="true" />
-                          <span className="truncate">{doc.product || '-'}</span>
-                        </span>
-                        <span className="shrink-0 whitespace-nowrap">
-                          <span className="mr-1 text-[9.5px] font-medium text-[var(--ink-3)]">Insentif</span>
-                          <span className="text-[12px] font-bold tabular-nums text-[var(--primary)]">
-                            {doc.insentif_total != null ? `Rp ${fmtNum(doc.insentif_total)}` : '-'}
+                        <span className="inline-flex min-w-0 max-w-[58%] items-center gap-1" title={products.join(', ')}>
+                          <span className="inline-flex min-w-0 items-center gap-1 rounded border border-[var(--line)] bg-[var(--bg)] px-1.5 py-px text-[10px] font-semibold text-[var(--ink-2)]">
+                            <Package size={11} className="shrink-0" aria-hidden="true" />
+                            <span className="truncate">{products[0]}</span>
                           </span>
+                          {products.length > 1 && (
+                            <span className="shrink-0 rounded border border-[var(--primary)]/30 bg-[var(--primary-soft)] px-1 py-px text-[9.5px] font-bold text-[var(--primary)]">
+                              +{products.length - 1}
+                            </span>
+                          )}
+                        </span>
+                        <span className="shrink-0 whitespace-nowrap text-[12px] font-bold tabular-nums text-[var(--primary)]">
+                          {doc.insentif_total != null ? `Rp ${fmtNum(doc.insentif_total)}` : '-'}
                         </span>
                       </div>
                     </article>
@@ -1434,10 +1436,7 @@ export default function Insetif({
                 <p className="text-[11.5px] font-semibold tracking-[0.05em] uppercase text-[var(--ink-3)]">Detail dokumen</p>
               </header>
               <div className="flex-1 overflow-y-auto p-4">
-                <header className="flex items-center gap-3 py-2.5 mb-4">
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--primary)]/30 bg-[var(--primary-soft)] text-[12px] font-bold text-[var(--primary)]" aria-hidden="true">
-                    {initialsOf(activeDoc.salesman)}
-                  </span>
+                <header className="flex items-center py-2.5 mb-4">
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2">
                       <h2 id="mobile-detail-heading" className="min-w-0 truncate text-[17px] font-bold tracking-[-0.01em] leading-tight text-[var(--ink)]">
