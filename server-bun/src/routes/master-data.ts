@@ -29,6 +29,13 @@ function sanitizeString(value: unknown, maxLen: number): string | null {
   return trimmed.slice(0, maxLen);
 }
 
+// Palet warna tag divisi, dipakai otomatis bila tidak dipilih, agar tag beda.
+const DIVISION_COLORS = ['#1F6B50', '#C2410C', '#3B6FB5', '#8E5BB0', '#C4535F', '#7C8B33'];
+async function autoDivisionColor(): Promise<string> {
+  const used = new Set((await db.select({ color: divisions.color }).from(divisions)).map((r) => r.color).filter(Boolean));
+  return DIVISION_COLORS.find((c) => !used.has(c)) || DIVISION_COLORS[used.size % DIVISION_COLORS.length];
+}
+
 // Warna tag divisi: undefined = tidak berubah, null/kosong = hapus,
 // selain #RRGGBB ditolak 400.
 const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
@@ -98,7 +105,7 @@ export function masterDataRoutes() {
       const validation = validateRequiredString((body as any)?.name, 'Division name', MAX_NAME_LEN);
       if (validation.error) throw badRequest(validation.error);
       const name = validation.value!;
-      const color = sanitizeColor((body as any)?.color) ?? null;
+      const color = sanitizeColor((body as any)?.color) ?? await autoDivisionColor();
       if (await db.select({ id: divisions.id }).from(divisions).where(eq(divisions.name, name)).limit(1).then((r) => r[0])) {
         throw conflict('CONFLICT', 'Division name already exists');
       }
@@ -114,7 +121,9 @@ export function masterDataRoutes() {
       if (!division) throw notFound('Division not found');
       const nextName = input.name === undefined ? division.name : input.name;
       const nextActive = input.is_active === undefined ? division.isActive : (input.is_active ? 1 : 0);
-      const nextColor = input.color === undefined ? division.color : sanitizeColor(input.color);
+      const nextColor = input.color === undefined
+        ? division.color
+        : (sanitizeColor(input.color) ?? await autoDivisionColor());
       const nameValidation = validateRequiredString(nextName, 'Division name', MAX_NAME_LEN);
       if (nameValidation.error) throw unprocessable(nameValidation.error);
       const validatedName = nameValidation.value!;

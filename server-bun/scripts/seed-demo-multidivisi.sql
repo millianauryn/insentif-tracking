@@ -6,7 +6,11 @@
 -- Aman dijalankan ulang: divisi memakai INSERT IGNORE lewat UNIQUE name,
 -- dan dokumen kloning hanya dibuat bila periode itu belum ada.
 
-INSERT IGNORE INTO divisions (name, code) VALUES ('INDUSTRIAL', 'IND'), ('INSTITUSI', 'INS');
+INSERT IGNORE INTO divisions (name, code, color) VALUES ('INDUSTRIAL', 'IND', '#3B6FB5'), ('INSTITUSI', 'INS', '#8E5BB0');
+-- Warna tag selalu dipastikan beda, termasuk untuk baris yang sudah ada.
+UPDATE divisions SET color = '#C2410C' WHERE name = 'CONSUMER';
+UPDATE divisions SET color = '#3B6FB5' WHERE name = 'INDUSTRIAL';
+UPDATE divisions SET color = '#8E5BB0' WHERE name = 'INSTITUSI';
 
 SET @branch = (SELECT id FROM branches ORDER BY id LIMIT 1);
 SET @consumer = (SELECT id FROM divisions WHERE name = 'CONSUMER');

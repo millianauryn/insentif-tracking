@@ -248,6 +248,22 @@ describe('server Bun + Elysia + MariaDB', () => {
       body: JSON.stringify({ name: 'DIVISI WARNA SALAH', color: 'merah' }),
     });
     expect(bad.status).toBe(400);
+
+    // Tanpa warna: server memilih warna yang belum terpakai, jadi tag selalu beda.
+    for (const name of ['DIVISI AUTO 1', 'DIVISI AUTO 2']) {
+      await authed('/api/master-data/divisions', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-csrf-token': csrf },
+        body: JSON.stringify({ name }),
+      });
+    }
+    const list2 = await authed('/api/master-data');
+    const rows2 = (await list2.json() as any).divisions;
+    const c1 = rows2.find((x: any) => x.name === 'DIVISI AUTO 1')?.color;
+    const c2 = rows2.find((x: any) => x.name === 'DIVISI AUTO 2')?.color;
+    expect(c1).toBeTruthy();
+    expect(c2).toBeTruthy();
+    expect(c1).not.toBe(c2);
   });
 
   it('rute AGLiS sudah tidak ada', async () => {
