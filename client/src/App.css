@@ -580,8 +580,5 @@ input, select, textarea { font-size: 12.5px; min-height: 32px; }
 .matrix-table th.col-hover, .matrix-table td.col-hover { background: rgba(39, 106, 82, .10) !important; }
 .matrix-table tbody tr:not(.matrix-total):hover td { background: transparent; }
 .matrix-cell-btn:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
-.sidebar-edge-btn { position: absolute; top: 78px; transform: translateX(-50%); z-index: 40; width: 28px; height: 28px; display: grid; place-items: center; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: #6c7a73; box-shadow: 0 1px 4px rgba(16, 24, 20, .14); cursor: pointer; }
-.sidebar-edge-btn:hover { background: #F7FAF8; color: #0c5848; }
-.sidebar-edge-btn:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
 @media print { .app-main-scroll { overflow: visible !important; height: auto !important; } }
 .matrix-table th .matrix-cell-btn { text-transform: uppercase; }
