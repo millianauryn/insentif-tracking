@@ -7,7 +7,7 @@ import { useAuth } from '../context/AuthContext';
 import { toApiPeriod, fromApiPeriod } from '../lib/period';
 import { fmtNum } from '../lib/format';
 import { docPeriodLabel, docMatchesSpv } from '../lib/docFilters';
-import { docMatchesScope, docMatchesPeriodeRange, positionBranchId, sortDocsByHierarchy } from '../lib/docHierarchy';
+import { docMatchesScope, docMatchesPeriodeRange, docPosition, positionBranchId, sortDocsByHierarchy } from '../lib/docHierarchy';
 import { branchRegionIds } from '../lib/orgTree';
 import { isPositionActive } from '../lib/positionFilters';
 import MonthPicker from '../components/MonthPicker';
@@ -15,7 +15,7 @@ import ComboSelect from '../components/ComboSelect';
 import { downloadExcel, errMsg, getDocument, getDocumentHistory } from '../api';
 import ListPager from '../components/ListPager';
 import { canCreateDocument } from '../access';
-import { Search, ChevronLeft, ChevronRight, Plus, Loader2, FolderOpen, Download, SlidersHorizontal, X, Calendar, MapPin, Package } from 'lucide-react';
+import { Search, ChevronLeft, ChevronRight, Plus, Loader2, FolderOpen, Download, SlidersHorizontal, X, Calendar, MapPin, Package, Building2 } from 'lucide-react';
 
 const parseMoney = (v) => { if (!v && v !== 0) return null; const n = Number(v); return Number.isFinite(n) ? n : null; };
 const pctOf = (a, t) => (Number(t) > 0 ? (Number(a) / Number(t)) * 100 : 0);
@@ -504,6 +504,8 @@ function DocumentCard({
   checked,
   onCheck,
   positionByName,
+  positions = [],
+  branchNameById,
   divisionNameById,
   onClick,
   onKeyDown,
@@ -512,6 +514,10 @@ function DocumentCard({
   const pos = positionByName.get(doc.salesman);
   const posType = doc.doc_kind === 'spv' ? 'SPV' : (pos?.position_type || '');
   const division = doc.divisi || (doc.division_id ? divisionNameById?.get(String(doc.division_id)) : '') || '';
+  // Kartu sidebar menampilkan nama cabang (dari posisi sales/SPV); wilayah hanya cadangan.
+  const branchId = positionBranchId(docPosition(doc, positions, positionByName), positions);
+  const branchName = branchId ? (branchNameById?.get(String(branchId)) || '') : '';
+  const cardPlace = branchName || doc.wilayah || '';
 
   return (
     <div
@@ -552,8 +558,8 @@ function DocumentCard({
       <div className="flex min-w-0 items-center gap-1.5 text-[10.5px] text-[var(--ink-2)]">
         <RolePill label={posType || (doc.doc_kind === 'spv' ? 'SPV' : 'SALES')} />
         {division && <span className="truncate">{division}</span>}
-        {division && doc.wilayah && <span aria-hidden="true">·</span>}
-        {doc.wilayah && <span className="truncate">{doc.wilayah}</span>}
+        {division && cardPlace && <span aria-hidden="true">·</span>}
+        {cardPlace && <span className="truncate">{cardPlace}</span>}
       </div>
 
       {/* Baris 3: produk kiri, total insentif kanan */}
@@ -707,6 +713,10 @@ export default function Insetif({
   const divisionNameById = useMemo(
     () => new Map(divisionOptions.map((d) => [String(d.id), d.name])),
     [divisionOptions],
+  );
+  const branchNameById = useMemo(
+    () => new Map(branches.map((b) => [String(b.id), b.name])),
+    [branches],
   );
   const branchOptions = useMemo(
     () => areaId ? branches.filter((b) => branchRegionIds(b).includes(Number(areaId))) : branches,
@@ -880,6 +890,8 @@ export default function Insetif({
   }, [activeDocId]);
 
   const activeDoc = documents.find((d) => d.id === activeDocId);
+  const activeBranchId = activeDoc ? positionBranchId(docPosition(activeDoc, positions, positionByName), positions) : null;
+  const activeBranchName = activeBranchId ? (branchNameById.get(String(activeBranchId)) || '') : '';
   const canEditDoc = !!activeDoc && ['officer', 'superadmin'].includes(user?.role);
   const canCreateDoc = canCreateDocument(user);
 
@@ -1006,6 +1018,8 @@ export default function Insetif({
                         checked={checkedIds.includes(doc.id)}
                         onCheck={toggleCheck}
                         positionByName={positionByName}
+                        positions={positions}
+                        branchNameById={branchNameById}
                         divisionNameById={divisionNameById}
                         onClick={() => selectDoc(doc.id)}
                         onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectDoc(doc.id); }}}
@@ -1096,6 +1110,14 @@ export default function Insetif({
                             <span aria-hidden="true">·</span>
                             <span className="inline-flex items-center gap-1">
                               <MapPin size={12} aria-hidden="true" />{activeDoc.wilayah}
+                            </span>
+                          </>
+                        )}
+                        {activeBranchName && activeBranchName !== activeDoc.wilayah && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="inline-flex items-center gap-1">
+                              <Building2 size={12} aria-hidden="true" />{activeBranchName}
                             </span>
                           </>
                         )}
@@ -1273,6 +1295,8 @@ export default function Insetif({
                   const posType = doc.doc_kind === 'spv' ? 'SPV' : (pos?.position_type || '');
                   const division = doc.divisi || (doc.division_id ? divisionNameById.get(String(doc.division_id)) : '') || '';
                   const products = principalList(doc);
+                  const mBranchId = positionBranchId(docPosition(doc, positions, positionByName), positions);
+                  const cardPlace = (mBranchId ? branchNameById.get(String(mBranchId)) : '') || doc.wilayah || '';
                   return (
                     <article
                       key={doc.id}
@@ -1309,8 +1333,8 @@ export default function Insetif({
                       <div className="flex min-w-0 items-center gap-1.5 text-[10.5px] text-[var(--ink-2)]">
                         <RolePill label={posType || (doc.doc_kind === 'spv' ? 'SPV' : 'SALES')} />
                         {division && <span className="truncate">{division}</span>}
-                        {division && doc.wilayah && <span aria-hidden="true">·</span>}
-                        {doc.wilayah && <span className="truncate">{doc.wilayah}</span>}
+                        {division && cardPlace && <span aria-hidden="true">·</span>}
+                        {cardPlace && <span className="truncate">{cardPlace}</span>}
                       </div>
                       <div className="flex items-center justify-between gap-2">
                         <span className="inline-flex min-w-0 max-w-[58%] items-center gap-1" title={products.join(', ')}>
@@ -1405,6 +1429,14 @@ export default function Insetif({
                           <span aria-hidden="true">·</span>
                           <span className="inline-flex items-center gap-1">
                             <MapPin size={12} aria-hidden="true" />{activeDoc.wilayah}
+                          </span>
+                        </>
+                      )}
+                      {activeBranchName && activeBranchName !== activeDoc.wilayah && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="inline-flex items-center gap-1">
+                            <Building2 size={12} aria-hidden="true" />{activeBranchName}
                           </span>
                         </>
                       )}
