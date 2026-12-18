@@ -9,6 +9,7 @@ import { branchRegionIds, cityOf } from '../lib/orgTree';
 import { docMatchesYear } from '../lib/docFilters';
 import { apiMonthsInRange } from '../lib/period';
 import { fmtNum } from '../lib/format';
+import { canCreateDocument } from '../access';
 
 const parseMoney = (v) => { if (!v && v !== 0) return null; const n = Number(v); return Number.isFinite(n) ? n : null; };
 const isFinal = (s) => String(s || '').toLowerCase() === 'final';
@@ -284,6 +285,8 @@ export default function Dashboard({ documents = [], user, positions = [], master
   const matrixDocCell = (doc, monthLabel, content) => matrixCellBtn(monthLabel, content, () => selectMatrixDoc(doc));
   const matrixEmptyCell = (monthLabel, content) => matrixCellBtn(monthLabel, content, selectEmptyMonth, 'belum ada dokumen');
 
+  const canCreateDoc = canCreateDocument(user);
+
   return (
     <>
       <div className="page-head">
@@ -293,9 +296,11 @@ export default function Dashboard({ documents = [], user, positions = [], master
         </div>
         <div className="page-head-actions">
           <Link className={cn(buttonVariants({ variant: 'outline' }), 'h-8 px-3 text-[12.5px]')} to="/insetif">Semua dokumen</Link>
-          <Button onClick={onNewDoc} disabled={user?.role === 'observer'} className="h-8 px-3 text-[12.5px]">
-            <Plus size={15} />Tambah Dokumen
-          </Button>
+          {canCreateDoc && (
+            <Button onClick={onNewDoc} className="h-8 px-3 text-[12.5px]">
+              <Plus size={15} />Tambah Dokumen
+            </Button>
+          )}
         </div>
       </div>
 

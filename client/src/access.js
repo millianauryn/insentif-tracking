@@ -26,3 +26,10 @@ export function firstDocumentPage(user) {
 export function canManageAdmin(user) {
   return user?.role === 'superadmin';
 }
+
+// Membuat dokumen: hanya role pembuat (officer/superadmin) yang punya akses
+// minimal satu halaman Inputan Dokumen. Dipakai tombol Dokumen Baru/Tambah Dokumen.
+export function canCreateDocument(user) {
+  return ['officer', 'superadmin'].includes(user?.role)
+    && ['documents_sales', 'documents_spv', 'documents_bm'].some((k) => canOpenPage(user, k));
+}

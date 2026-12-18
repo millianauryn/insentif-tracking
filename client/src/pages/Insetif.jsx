@@ -14,7 +14,7 @@ import MonthPicker from '../components/MonthPicker';
 import ComboSelect from '../components/ComboSelect';
 import { downloadExcel, errMsg, getDocument, getDocumentHistory } from '../api';
 import ListPager from '../components/ListPager';
-import { canOpenPage } from '../access';
+import { canCreateDocument } from '../access';
 import { Search, ChevronLeft, ChevronRight, Plus, Loader2, FolderOpen, Download, SlidersHorizontal, X, Calendar, MapPin, Package } from 'lucide-react';
 
 const parseMoney = (v) => { if (!v && v !== 0) return null; const n = Number(v); return Number.isFinite(n) ? n : null; };
@@ -881,10 +881,7 @@ export default function Insetif({
 
   const activeDoc = documents.find((d) => d.id === activeDocId);
   const canEditDoc = !!activeDoc && ['officer', 'superadmin'].includes(user?.role);
-  // Dokumen Baru hanya untuk role pembuat yang punya akses halaman dokumen;
-  // observer/direksi read-only, jadi tombolnya tidak ditampilkan sama sekali.
-  const canCreateDoc = ['officer', 'superadmin'].includes(user?.role)
-    && ['documents_sales', 'documents_spv', 'documents_bm'].some((k) => canOpenPage(user, k));
+  const canCreateDoc = canCreateDocument(user);
 
   // History: show CREATE entry
   const lastEdit = (historyData || []).find((h) => String(h.action).toUpperCase().includes('CREATE')) || (historyData || [])[0] || null;
