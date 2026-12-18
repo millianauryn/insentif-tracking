@@ -259,11 +259,14 @@ function RolePill({ label }) {
   );
 }
 
-// Produk satu dokumen bisa berisi beberapa nama dipisah koma; kartu hanya
-// menampilkan badge pertama + "+N" sisanya supaya tetap satu baris.
-function productList(doc) {
-  const parts = String(doc?.product || '').split(',').map((s) => s.trim()).filter(Boolean);
-  return parts.length ? parts : ['-'];
+// Badge kartu sidebar menampilkan nama principal dari golongan dokumen
+// (principal_names dari API daftar). Lebih dari satu principal: badge pertama
+// + "+N" sisanya supaya tetap satu baris. Tanpa principal, pakai teks produk.
+function principalList(doc) {
+  const principals = String(doc?.principal_names || '').split(',').map((s) => s.trim()).filter(Boolean);
+  if (principals.length) return principals;
+  const products = String(doc?.product || '').split(',').map((s) => s.trim()).filter(Boolean);
+  return products.length ? products : ['-'];
 }
 
 function TopFilterBar({
@@ -558,14 +561,14 @@ function DocumentCard({
 
       {/* Baris 3: produk kiri, total insentif kanan */}
       <div className="flex items-center justify-between gap-2">
-        <span className="inline-flex min-w-0 max-w-[58%] items-center gap-1" title={productList(doc).join(', ')}>
+        <span className="inline-flex min-w-0 max-w-[58%] items-center gap-1" title={principalList(doc).join(', ')}>
           <span className="inline-flex min-w-0 items-center gap-1 rounded border border-[var(--line)] bg-[var(--bg)] px-1.5 py-px text-[10px] font-semibold text-[var(--ink-2)]">
             <Package size={11} className="shrink-0" aria-hidden="true" />
-            <span className="truncate">{productList(doc)[0]}</span>
+            <span className="truncate">{principalList(doc)[0]}</span>
           </span>
-          {productList(doc).length > 1 && (
+          {principalList(doc).length > 1 && (
             <span className="shrink-0 rounded border border-[var(--primary)]/30 bg-[var(--primary-soft)] px-1 py-px text-[9.5px] font-bold text-[var(--primary)]">
-              +{productList(doc).length - 1}
+              +{principalList(doc).length - 1}
             </span>
           )}
         </span>
@@ -1272,7 +1275,7 @@ export default function Insetif({
                   const pos = positionByName.get(doc.salesman);
                   const posType = doc.doc_kind === 'spv' ? 'SPV' : (pos?.position_type || '');
                   const division = doc.divisi || (doc.division_id ? divisionNameById.get(String(doc.division_id)) : '') || '';
-                  const products = productList(doc);
+                  const products = principalList(doc);
                   return (
                     <article
                       key={doc.id}

@@ -37,7 +37,8 @@ export function documentsRoutes() {
       const limitSql = limit === null ? sql`` : sql`LIMIT ${limit} OFFSET ${offset}`;
       // insentif_total NULL berarti gunakan auto-sum dari document_criteria_rows
       const documents = await rows(sql`
-        SELECT d.*, COALESCE(d.insentif_total, COALESCE((SELECT SUM(c.incentive_amount) FROM document_criteria_rows c WHERE c.document_id = d.id), 0)) AS insentif_total
+        SELECT d.*, COALESCE(d.insentif_total, COALESCE((SELECT SUM(c.incentive_amount) FROM document_criteria_rows c WHERE c.document_id = d.id), 0)) AS insentif_total,
+          (SELECT GROUP_CONCAT(DISTINCT p.name ORDER BY p.name SEPARATOR ',') FROM golongan_rows g JOIN principals p ON p.id = g.principal_id WHERE g.document_id = d.id) AS principal_names
         FROM incentive_documents d ${where}
         ORDER BY d.updated_at DESC ${limitSql}
       `);
@@ -264,11 +265,17 @@ async function getReadableDocument(user: AuthUser, id: unknown): Promise<any> {
 export async function getDocument(id: unknown): Promise<any> {
   const document = await row(sql`SELECT * FROM incentive_documents WHERE id = ${Number(id)}`);
   if (!document) return null;
+  const golonganRows = await rows(sql`SELECT * FROM golongan_rows WHERE document_id = ${Number(id)} ORDER BY sort_order, id`);
+  const principalIds = [...new Set(golonganRows.map((r: any) => r.principal_id).filter(Boolean).map(Number))];
+  const principalNames = principalIds.length
+    ? (await rows(sql`SELECT name FROM principals WHERE id IN (${sql.join(principalIds.map((pid) => sql`${pid}`), sql`, `)}) ORDER BY name`)).map((r: any) => r.name)
+    : [];
   return {
     ...document,
     kwitansi: decodeKwitansi(document.kwitansi),
-    golongan_rows: await rows(sql`SELECT * FROM golongan_rows WHERE document_id = ${Number(id)} ORDER BY sort_order, id`),
+    golongan_rows: golonganRows,
     criteria_rows: await rows(sql`SELECT * FROM document_criteria_rows WHERE document_id = ${Number(id)} ORDER BY sort_order, id`),
+    principal_names: principalNames.join(',') || null,
   };
 }
 
