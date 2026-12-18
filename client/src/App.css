@@ -25,11 +25,14 @@
 .admin-tabs button.active { color: var(--blue); background: var(--blue-soft); font-weight: 600; }
 
 /* Master data tabs — no strip: container transparent so gaps show the card background, height auto overrides the base h-8 ([data-slot] raises specificity so bg-muted/border/p-[3px] can't win) */
-.master-tabs[data-slot="tabs-list"] { display: flex; gap: 6px; margin-bottom: 16px; background: transparent; border-bottom: 0; padding: 0; overflow-x: auto; overflow-y: hidden; max-width: 100%; height: auto; }
-.master-tabs button { padding: 6px 12px; border: 1px solid transparent; border-bottom: 2px solid var(--blue); background: rgba(157, 187, 174, .18); color: var(--text); font-size: 13px; font-weight: 600; border-radius: 5px; cursor: pointer; transition: background .2s, color .2s, border-color .2s; white-space: nowrap; }
-/* idle = sage box + teal underline; hover/active = white box + grey border */
-.master-tabs button:hover { background: #fff; border-color: var(--line); }
-.master-tabs button.active { background: #fff; border-color: var(--line); }
+/* Tabs Data Master: segmented ringkas yang wrap, tanpa scroll horizontal. */
+.master-tabs[data-slot="tabs-list"] { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 14px; background: transparent; border-bottom: 0; padding: 0; overflow: visible; max-width: 100%; height: auto; }
+.master-tabs button { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid var(--line); background: #fff; color: var(--ink-2); font-size: 12px; font-weight: 600; border-radius: 6px; cursor: pointer; transition: background .15s, color .15s, border-color .15s; white-space: nowrap; }
+.master-tabs button:hover { background: var(--blue-soft); color: var(--text); }
+.master-tabs button.active { background: var(--blue-soft); border-color: var(--blue); color: var(--blue); font-weight: 700; }
+.master-tabs button svg { width: 14px; height: 14px; }
+.master-tabs .console-count { min-width: 0; padding: 0; border-radius: 0; background: transparent; color: var(--ink-3); font-size: 10.5px; font-weight: 600; }
+.master-tabs button.active .console-count { color: var(--blue); }
 
 /* Pager stays solid when disabled — at 45% opacity it read as a different (pale) color, not as "disabled" */
 .button.pager-btn:disabled { opacity: 1; }
@@ -152,8 +155,8 @@
   .nav-item-active { background: #dcefe7; color: #0a493c; font-weight: 700; }
 
   .content-card { border-radius: var(--radius-card); border-color: var(--line); margin-bottom: 20px; }
-  .info-card { padding: 22px 24px; }
-  .section-heading { margin-bottom: 18px; align-items: center; }
+  .info-card { padding: 16px 18px; }
+  .section-heading { margin-bottom: 12px; align-items: center; }
   .section-heading h2 { font-size: 15.5px; font-weight: 700; letter-spacing: -.012em; }
   .section-heading p { margin-top: 4px; font-size: 12.5px; color: var(--grey); }
   .section-icon { width: 30px; height: 30px; border-radius: 8px; }
@@ -201,11 +204,7 @@
   .admin-row strong { font-size: 13px; font-weight: 600; }
   .admin-row > span { color: var(--grey); }
 
-  .master-tabs { gap: 6px; border-bottom: 1px solid var(--line); margin-bottom: 18px; padding: 0; }
-  .master-tabs button { padding: 10px 12px; border: 1px solid transparent; border-bottom: 2px solid var(--blue); border-radius: 6px; margin-bottom: -1px; color: var(--text); font-size: 12.5px; font-weight: 700; display: inline-flex; align-items: center; gap: 7px; background: rgba(157, 187, 174, .18); }
-  .master-tabs button:hover { background: #fff; border-color: var(--line); }
-  .master-tabs button.active { background: #fff; border-color: var(--line); }
-  .master-tabs button svg { width: 15px; height: 15px; }
+
 
   .master-table { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: #fff; }
   .master-table-head, .master-row-item { display: grid; grid-template-columns: 12px minmax(0, 1fr) 76px 118px; align-items: center; gap: 12px; padding: 9px 14px; }

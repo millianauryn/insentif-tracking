@@ -1210,38 +1210,25 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
     <>
       {isMasterTab && !masterForm && userError && <p className="form-error" role="alert">{userError}</p>}
 
-      <div className="flex justify-end gap-2 mb-3">
-        <Button variant="outline" onClick={handleDownloadTemplate}>Unduh Template</Button>
-        <Button onClick={() => importFileRef.current?.click()} disabled={importBusy}>{importBusy ? 'Mengimpor...' : 'Import Excel'}</Button>
-        <input ref={importFileRef} type="file" accept=".xlsx" className="hidden" onChange={handleImportFile} aria-label="Pilih file Excel untuk import data master" />
-      </div>
-
       <section className="content-card info-card">
-        <div className="section-heading">
+        <div className="section-heading heading-with-action">
           <div>
             <h2>{config ? config.title : tab === 'users' ? 'Akun' : tab === 'positions' ? 'Jabatan User' : tab === 'access' ? 'Akses Halaman' : 'Kriteria Dokumen'}</h2>
             <p>{config ? config.desc : tab === 'users' ? 'Buat akun officer atau observer dengan akses cabang.' : tab === 'positions' ? 'Kelola jabatan BM, SPV, dan SALES.' : tab === 'access' ? 'Atur halaman yang boleh dibuka tiap role. Data Master tetap khusus superadmin.' : 'Label tersimpan sebagai snapshot saat Draft dibuat.'}</p>
           </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" size="sm" onClick={handleDownloadTemplate}>Unduh Template</Button>
+            <Button size="sm" onClick={() => importFileRef.current?.click()} disabled={importBusy}>{importBusy ? 'Mengimpor...' : 'Import Excel'}</Button>
+            <input ref={importFileRef} type="file" accept=".xlsx" className="hidden" onChange={handleImportFile} aria-label="Pilih file Excel untuk import data master" />
+          </div>
         </div>
-        {isMasterTab && (
-          <Tabs value={tab} onValueChange={(v) => { setTab(v); closeMasterForm(); }}>
-            <TabsList className="master-tabs" aria-label="Sub-tab data master">
-              {masterTabs.map((t) => (
-                <TabsTrigger key={t.key} value={t.key} className={tab === t.key ? 'active' : ''}>{t.icon} {t.label} <span className="console-count">{tabCount(t.key)}</span></TabsTrigger>
-              ))}
-            </TabsList>
-          </Tabs>
-        )}
-
-        {!isMasterTab && (
-          <Tabs value={tab} onValueChange={(v) => { setTab(v); closeMasterForm(); }}>
-            <TabsList className="master-tabs" aria-label="Sub-tab data master">
-              {masterTabs.map((t) => (
-                <TabsTrigger key={t.key} value={t.key} className={tab === t.key ? 'active' : ''}>{t.icon} {t.label} <span className="console-count">{tabCount(t.key)}</span></TabsTrigger>
-              ))}
-            </TabsList>
-          </Tabs>
-        )}
+        <Tabs value={tab} onValueChange={(v) => { setTab(v); closeMasterForm(); }}>
+          <TabsList className="master-tabs" aria-label="Sub-tab data master">
+            {masterTabs.map((t) => (
+              <TabsTrigger key={t.key} value={t.key} className={tab === t.key ? 'active' : ''}>{t.icon} {t.label} <span className="console-count">{tabCount(t.key)}</span></TabsTrigger>
+            ))}
+          </TabsList>
+        </Tabs>
 
         {tab === 'users' ? renderUserSection() : tab === 'positions' ? renderPositionsSection() : tab === 'access' ? renderAccessSection() : tab === 'criteria' ? renderCriteriaSection() : (
           <div className="space-y-3">
