@@ -22,6 +22,7 @@ import { PageAccessMatrix } from './PageAccessMatrix';
 import { useAuth } from '../context/AuthContext';
 import { useConfirm } from '../components/Confirm';
 import { parentOptionsFor, isPositionActive, nextPositionActive, isBMFromName, getSPVName } from '../lib/positionFilters';
+import { DIVISI_COLORS } from '../lib/divisiColor';
 
 // Akibat hapus per jenis — cascade ada di schema.sql, disebut eksplisit di dialog
 // supaya tidak ada data ikut hilang diam-diam.
@@ -517,21 +518,37 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
           </div>
           <div>
             <label className="label">Warna Tag</label>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5">
               <input
                 type="color"
                 aria-label="Warna tag divisi"
                 value={/^#[0-9a-fA-F]{6}$/.test(form.color || '') ? form.color : '#1F6B50'}
                 onChange={(e) => handleMasterFormChange('color', e.target.value.toUpperCase())}
-                className="h-9 w-12 shrink-0 cursor-pointer rounded border border-[var(--line)] bg-white p-0.5"
+                className="shrink-0 cursor-pointer rounded border border-[var(--line)] bg-white p-0.5"
+                style={{ width: 34, height: 32, minHeight: 0 }}
               />
               <input
-                className="input flex-1"
+                aria-label="Kode warna hex"
+                className="input shrink-0 font-mono text-[11.5px] uppercase"
+                style={{ width: 92, minHeight: 32 }}
                 value={form.color || ''}
                 onChange={(e) => handleMasterFormChange('color', e.target.value)}
-                placeholder="#1F6B50 (kosong = otomatis)"
+                placeholder="#1F6B50"
                 maxLength={7}
               />
+              <div className="flex items-center gap-1" role="group" aria-label="Pilihan warna cepat">
+                {DIVISI_COLORS.map((c) => (
+                  <button
+                    key={c.dot}
+                    type="button"
+                    aria-label={`Pilih warna ${c.dot}`}
+                    aria-pressed={String(form.color || '').toUpperCase() === c.dot}
+                    onClick={() => handleMasterFormChange('color', c.dot)}
+                    className={`h-4 w-4 rounded-full border ${String(form.color || '').toUpperCase() === c.dot ? 'border-ink-900 ring-1 ring-ink-900/30' : 'border-black/10'}`}
+                    style={{ background: c.dot }}
+                  />
+                ))}
+              </div>
             </div>
           </div>
           {form._isNew ? null : (
@@ -885,8 +902,8 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
 
                 {/* Icon akun: superadmin pilih emoji + warna; kosong → inisial nama */}
                 <div className="col-span-2">
-                  <span className="text-[13px] font-semibold">Icon Akun</span>
-                  <div className="flex flex-wrap items-center gap-1.5 mt-1.5" role="group" aria-label="Pilih emoji">
+                  <span className="text-[11.5px] font-semibold">Icon Akun</span>
+                  <div className="flex flex-wrap items-center gap-1 mt-1" role="group" aria-label="Pilih emoji">
                     {AVATAR_EMOJIS.map((emoji) => (
                       <button
                         key={emoji}
@@ -894,12 +911,12 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
                         aria-label={`Icon ${emoji}`}
                         aria-pressed={form.avatar_key === emoji}
                         onClick={() => setForm({ ...form, avatar_key: form.avatar_key === emoji ? '' : emoji })}
-                        className={`h-8 w-8 rounded-full text-[15px] leading-none border transition ${form.avatar_key === emoji ? 'border-ink-900 ring-2 ring-ink-900/30' : 'border-black/10 hover:border-ink-400'}`}
+                        className={`h-7 w-7 rounded-full text-[13px] leading-none border transition ${form.avatar_key === emoji ? 'border-ink-900 ring-2 ring-ink-900/30' : 'border-black/10 hover:border-ink-400'}`}
                         style={{ background: form.avatar_color || AVATAR_COLORS[0] }}
                       >{emoji}</button>
                     ))}
                   </div>
-                  <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                  <div className="flex flex-wrap items-center gap-1 mt-1.5">
                     {AVATAR_COLORS.map((color) => (
                       <button
                         key={color}
@@ -907,12 +924,12 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
                         aria-label={`Warna ${color}`}
                         aria-pressed={(form.avatar_color || AVATAR_COLORS[0]) === color}
                         onClick={() => setForm({ ...form, avatar_color: color })}
-                        className={`h-6 w-6 rounded-full border-2 ${(form.avatar_color || AVATAR_COLORS[0]) === color ? 'border-ink-900' : 'border-white'}`}
+                        className={`h-5 w-5 rounded-full border-2 ${(form.avatar_color || AVATAR_COLORS[0]) === color ? 'border-ink-900' : 'border-white'}`}
                         style={{ background: color, boxShadow: '0 0 0 1px var(--line, #e5e7eb)' }}
                       />
                     ))}
                   </div>
-                  <p className="text-[12px] text-ink-400 mt-1">Tanpa emoji → tampil inisial nama otomatis (mis. "admin fb" → AF).</p>
+                  <p className="text-[11.5px] text-ink-400 mt-1">Tanpa emoji → tampil inisial nama otomatis (mis. "admin fb" → AF).</p>
                 </div>
 
                 {userError && <p className="form-error" role="alert">{userError}</p>}
@@ -1219,10 +1236,10 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
                     <h3>{masterForm._isNew ? `Tambah ${config.title}` : `Edit ${config.title}`}</h3>
                     <button className="icon-button" onClick={closeMasterForm} aria-label="Tutup"><Icon size={18}><path d="M18 6L6 18M6 6l12 12"/></Icon></button>
                   </div>
-                  <form onSubmit={saveMasterForm} className="form-grid p-4">
+                  <form onSubmit={saveMasterForm} className="form-grid p-3">
                     {config.fields(masterForm)}
-                    {userError && <p className="form-error col-span-2" role="alert">{userError}</p>}
-                    <div className="flex justify-end gap-2 pt-2 col-span-2">
+                    {userError && <p className="form-error col-span-full" role="alert">{userError}</p>}
+                    <div className="sticky bottom-0 z-10 -mx-3 -mb-3 mt-1 flex justify-end gap-2 border-t border-[var(--line)] bg-white px-3 py-2.5 col-span-full">
                       <Button type="button" className="button" onClick={closeMasterForm}>Batal</Button>
                       <Button type="submit" className="button primary" disabled={masterBusy}>{masterBusy ? 'Menyimpan...' : 'Simpan'}</Button>
                     </div>
