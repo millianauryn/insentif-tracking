@@ -62,7 +62,7 @@
 /* Modal styles */
 .modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: flex; align-items: center; justify-content: center; padding: 20px; z-index: 1000; animation: fadeIn .15s ease; }
 .modal-content { background: #fff; border-radius: 12px; width: 100%; max-width: 640px; max-height: 94vh; overflow: hidden; animation: slideUp .2s ease; }
-.modal-wide { max-width: 880px; margin: 0 1rem; }
+.modal-wide { max-width: 720px; margin: 0 1rem; }
 .modal-header { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid var(--line); }
 .modal-header h3 { margin: 0; font-size: 14px; font-weight: 600; color: var(--text); }
 .modal-content form { max-height: calc(94vh - 72px); overflow-y: auto; }
@@ -84,8 +84,8 @@
 
 /* Form grid adjustments */
 .form-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px 12px; align-items: start; }
-/* Form di dalam modal disusun ke bawah, satu field per baris. */
-.modal-content .form-grid { grid-template-columns: minmax(0, 1fr); }
+/* Form di dalam modal: dua kolom pendek, baris tetap mengalir ke bawah. */
+.modal-content .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .form-grid label { display: flex; flex-direction: column; gap: 4px; }
 .form-grid .akun-toggle { flex-direction: row !important; align-items: center; gap: 8px; }
 .form-grid input, .form-grid select { min-height: 32px; padding: 0 9px; border: 1px solid var(--line); border-radius: 6px; background: #fff; font-size: 12.5px; }
