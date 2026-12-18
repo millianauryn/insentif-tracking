@@ -341,9 +341,6 @@ export default function Dashboard({ documents = [], user, positions = [], master
 
         <div className="flex flex-wrap items-center gap-1.5 mb-3" aria-label="Filter divisi">
           <span className="text-[11px] font-semibold text-ink-500 mr-1">Divisi</span>
-          <button type="button" className={`filter-chip${!divisiFilter.length ? ' is-on' : ''}`} aria-pressed={!divisiFilter.length} onClick={() => setDivisiFilter([])}>
-            Semua
-          </button>
           {divisiOptions.map((name) => {
             const c = divisiColor(name);
             const on = divisiFilter.includes(name);
