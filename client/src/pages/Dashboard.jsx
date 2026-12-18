@@ -331,7 +331,7 @@ export default function Dashboard({ documents = [], user, positions = [], master
               <button
                 key={name}
                 type="button"
-                className={`filter-chip${on ? ' is-on' : ''}`}
+                className={`filter-chip div-chip${on ? ' is-on' : ''}`}
                 aria-pressed={on}
                 onClick={() => toggleDivisi(name)}
                 style={on ? { background: c.bg, color: c.fg, borderColor: c.dot } : undefined}
@@ -405,13 +405,13 @@ export default function Dashboard({ documents = [], user, positions = [], master
                           })}
                         >
                           <strong>{person.name}</strong>
-                          <span className="div-tag" style={{ background: kindStyle.bg, color: kindStyle.fg, borderColor: kindStyle.border }}>
+                          <span className="div-tag role-tag" style={{ background: kindStyle.bg, color: kindStyle.fg, borderColor: kindStyle.border }}>
                             <span className="chip-dot" style={{ background: kindStyle.dot }} />{kind}
                           </span>
                           {person.divisis.map((divisi) => {
                             const c = divisiColor(divisi, divisionList);
                             return (
-                              <span key={divisi} className="div-tag" style={{ background: c.bg, color: c.fg, borderColor: c.dot }}>
+                              <span key={divisi} className="div-tag divisi-tag" style={{ background: c.bg, color: c.fg, borderColor: c.dot }}>
                                 <span className="chip-dot" style={{ background: c.dot }} />{divisi}
                               </span>
                             );
