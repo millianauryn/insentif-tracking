@@ -19,13 +19,6 @@ const DOC_CHILDREN = [
   { to: '/documents/bm', label: 'BM', page: 'documents_bm', icon: Crown },
 ];
 
-// Riwayat aktivitas; hanya untuk superadmin, sama seperti Data Master.
-const LOG_CHILDREN = [
-  { to: '/logs?type=audit', label: 'Audit', icon: FileText },
-  { to: '/logs?type=login', label: 'Login', icon: Lock },
-  { to: '/logs?type=input', label: 'Input', icon: ClipboardList },
-];
-
 function LiveClock() {
   const [now, setNow] = useState(() => new Date());
 
@@ -58,7 +51,6 @@ export default function Layout({ title, breadcrumb = [], actions, children }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [docOpen, setDocOpen] = useState(false);
-  const [logOpen, setLogOpen] = useState(false);
   const [changePwdOpen, setChangePwdOpen] = useState(false);
   const [changePwdLoading, setChangePwdLoading] = useState(false);
   const [changePwdCurrent, setChangePwdCurrent] = useState('');
@@ -353,39 +345,14 @@ export default function Layout({ title, breadcrumb = [], actions, children }) {
             )}
 
             {isSuper && (
-              <div>
-                <button
-                  type="button"
-                  aria-expanded={logOpen}
-                  onClick={() => setLogOpen((v) => !v)}
-                  className={`${rowClass(location.pathname.startsWith('/logs'))} w-full justify-between`}
-                >
-                  <span className="inline-flex items-center gap-2">
-                    <ClipboardList size={15} className="shrink-0" aria-hidden="true" />
-                    Log
-                  </span>
-                  <ChevronDown size={14} aria-hidden="true" style={{ transform: logOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s' }} />
-                </button>
-                {logOpen && (
-                  <div className="ml-3 mt-0.5 flex flex-col gap-0.5 border-l border-[var(--line)] pl-2">
-                    {LOG_CHILDREN.map((child) => {
-                      const ChildIcon = child.icon;
-                      return (
-                        <NavLink
-                          key={child.to}
-                          to={child.to}
-                          className={({ isActive }) => `flex items-center gap-2 rounded-md px-2.5 py-1.5 text-[12.5px] font-semibold transition-colors ${
-                            isActive ? 'bg-emerald-50 text-emerald-800' : 'text-ink-600 hover:bg-slate-100 hover:text-ink-900'
-                          }`}
-                        >
-                          <ChildIcon size={13} className="shrink-0" aria-hidden="true" />
-                          {child.label}
-                        </NavLink>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
+              <NavLink
+                to="/logs"
+                className={rowClass(location.pathname.startsWith('/logs'))}
+                aria-current={location.pathname.startsWith('/logs') ? 'page' : undefined}
+              >
+                <ClipboardList size={15} className="shrink-0" aria-hidden="true" />
+                Log
+              </NavLink>
             )}
 
             {isSuper && canOpenPage(user, 'master') && (
