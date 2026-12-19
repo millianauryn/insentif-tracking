@@ -1,31 +1,57 @@
-# Jalankan: cp .env.example .env (isi DOMAIN), lalu `docker compose up -d --build`
-services:
-  api:
-    build: ./server
-    env_file: .env
-    environment:
-      NODE_ENV: production
-      PORT: 3002
-      CLIENT_ORIGIN: https://${DOMAIN}
-    ports:
-      - "127.0.0.1:3002:3002" # health check dari host, tidak publik
-    volumes:
-      - ./data:/app/data # sqlite di /srv/incentive/data/incentive.sqlite
-    healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3002/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-    restart: unless-stopped
+# Deployment Insetive Tracking (Bun + Elysia + MariaDB) di Docker context "kiri".
+# Jalankan dari root proyek: docker compose up -d --build
+# Aplikasi: http://127.0.0.1:3012  ·  MariaDB (dev/test lokal): 127.0.0.1:3312
+name: insetive-tracking
 
-  web:
-    build: ./client
+services:
+  mariadb:
+    image: mariadb:11
+    container_name: insetive-mariadb
+    restart: unless-stopped
+    environment:
+      # Tanpa nilai bawaan: wajib diisi di .env (lihat .env.example).
+      MARIADB_ROOT_PASSWORD: ${MARIADB_ROOT_PASSWORD:?MARIADB_ROOT_PASSWORD wajib diisi di .env}
+      MARIADB_DATABASE: insetive
+      MARIADB_USER: insetive
+      MARIADB_PASSWORD: ${MARIADB_PASSWORD:?MARIADB_PASSWORD wajib diisi di .env}
+    volumes:
+      - insetive-mariadb-data:/var/lib/mysql
+    ports:
+      - "127.0.0.1:3312:3306" # hanya loopback: test & dev lokal
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  api:
+    build:
+      context: .
+      dockerfile: server-bun/Dockerfile
+    container_name: insetive-api-bun
+    restart: unless-stopped
     depends_on:
-      api:
+      mariadb:
         condition: service_healthy
     environment:
-      DOMAIN: ${DOMAIN}
+      NODE_ENV: production
+      PORT: 3012
+      DATABASE_URL: mysql://insetive:${MARIADB_PASSWORD:?MARIADB_PASSWORD wajib diisi di .env}@mariadb:3306/insetive
+      # HTTP lokal: cookie tidak boleh Secure. Set true bila di belakang HTTPS.
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      SUPERADMIN_USERNAME: ${SUPERADMIN_USERNAME:-admin}
+      # Tanpa nilai bawaan: wajib diisi di .env sebelum superadmin pertama dibuat.
+      SUPERADMIN_PASSWORD: ${SUPERADMIN_PASSWORD:?SUPERADMIN_PASSWORD wajib diisi di .env}
     ports:
-      - "80:80"
-      - "443:443"
-    restart: unless-stopped
+      # Hanya loopback: akses publik lewat reverse proxy HTTPS di depan aplikasi.
+      - "127.0.0.1:3012:3012"
+    healthcheck:
+      test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:3012/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+volumes:
+  insetive-mariadb-data:
+    name: insetive-mariadb-data # volume lama dipakai ulang, data yang ada tidak hilang

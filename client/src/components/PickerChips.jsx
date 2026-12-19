@@ -46,22 +46,22 @@ export default function PickerChips({
   }
 
   const header = (
-    <div className="flex items-center justify-between gap-2 mb-2">
-      <label className="text-[13px] font-semibold">
+    <div className="flex items-center justify-between gap-2 mb-1.5">
+      <label className="text-[11.5px] font-semibold">
         {label}{required ? ' *' : ''}{hint ? <span className="text-ink-400 font-normal"> {hint}</span> : null}{' '}
         <span className="text-ink-500 font-normal">({selected.length} terpilih)</span>
       </label>
-      <div className="flex gap-1.5">
-        <button type="button" className="button secondary text-[11px] px-2 py-1" onClick={toggleAll} disabled={!canEdit}>
+      <div className="flex gap-1">
+        <button type="button" className="button secondary text-[10.5px] px-1.5 py-0.5" onClick={toggleAll} disabled={!canEdit}>
           {allSelected ? 'Lepas Semua' : 'Semua'}
         </button>
         {showClear && (
-          <button type="button" className="button secondary text-[11px] px-2 py-1" onClick={() => onChange([])} disabled={!canEdit}>
+          <button type="button" className="button secondary text-[10.5px] px-1.5 py-0.5" onClick={() => onChange([])} disabled={!canEdit}>
             Kosongkan
           </button>
         )}
         {variant === 'dropdown' && (
-          <button type="button" className="button secondary text-[11px] px-2 py-1" onClick={() => setOpen((o) => !o)}>
+          <button type="button" className="button secondary text-[10.5px] px-1.5 py-0.5" onClick={() => setOpen((o) => !o)}>
             {open ? 'Tutup' : 'Pilih ▾'}
           </button>
         )}
@@ -70,28 +70,28 @@ export default function PickerChips({
   );
 
   const panel = (
-    <div className="border border-slate-200 rounded-xl overflow-hidden">
-      <div className="flex items-center gap-2 border-b border-slate-100 px-3 py-2">
+    <div className="border border-slate-200 rounded-lg overflow-hidden">
+      <div className="flex items-center gap-2 border-b border-slate-100 px-2.5 py-1.5">
         <input
           type="search"
           value={q}
           onChange={(e) => setQ(e.target.value)}
           placeholder={searchPlaceholder}
           disabled={!canEdit}
-          className="w-full border-0 bg-transparent text-[13px] focus:outline-none disabled:cursor-not-allowed"
+          className="w-full border-0 bg-transparent text-[12.5px] focus:outline-none disabled:cursor-not-allowed"
         />
       </div>
-      <div className="max-h-[260px] overflow-y-auto p-2 space-y-2.5">
+      <div className="max-h-[180px] overflow-y-auto p-1.5 space-y-2">
         {groups.map((g, gi) => (
           <div key={g.key || `g${gi}`}>
-            {g.key && <p className="text-[11px] font-bold uppercase tracking-wide text-ink-400 mb-1.5 px-1">{g.key}</p>}
-            <div className="flex flex-wrap gap-1.5">
+            {g.key && <p className="text-[10px] font-bold uppercase tracking-wide text-ink-400 mb-1 px-1">{g.key}</p>}
+            <div className="flex flex-wrap gap-1">
               {g.items.map((item) => {
                 const checked = selected.includes(item.id);
                 return (
                   <label
                     key={String(item.id)}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[12px] cursor-pointer transition ${checked ? 'bg-brand-50 border-brand-600 text-brand-800 font-semibold' : 'bg-white border-slate-200 text-ink-700 hover:bg-slate-50'}`}
+                    className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11.5px] cursor-pointer transition ${checked ? 'bg-brand-50 border-brand-600 text-brand-800 font-semibold' : 'bg-white border-slate-200 text-ink-700 hover:bg-slate-50'}`}
                   >
                     <input type="checkbox" checked={checked} onChange={() => toggle(item.id)} disabled={!canEdit} className="sr-only" />
                     {item.name}

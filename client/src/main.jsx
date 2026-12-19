@@ -5,6 +5,7 @@ import { AuthProvider } from './context/AuthContext';
 import { ToastProvider } from './components/Toast';
 import { ConfirmProvider } from './components/Confirm';
 import './index.css';
+import './auth.css';
 import App from './App.jsx';
 
 createRoot(document.getElementById('root')).render(

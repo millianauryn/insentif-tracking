@@ -31,3 +31,6 @@ data/ # bind mount docker compose (sqlite produksi)
 graphify-out/
 opencode.jsonc
 skills-lock.json
+
+# Arsip lokal, bukan kode aktif (backend lama pensiun 2026-12-16)
+server/

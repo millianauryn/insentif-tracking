@@ -141,7 +141,7 @@ export default function Login() {
             {submitting ? 'Memeriksa...' : 'Masuk'}
           </Button>
 
-          {import.meta.env.DEV && (
+          {!import.meta.env.PROD && (
             <div className="dev-login">
               <p className="subtitle">Masuk cepat (pengembangan)</p>
               {['super', 'officer', 'direksi'].map((name) => (

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeTotalFor, computeTotalAutoFor, computeGrandTotal, principalValueFor, buildGolonganRowsPayload } from './golongan';
+import { computeTotalFor, computeTotalAutoFor, computeGrandTotal, golonganStats, omzetAchievement, principalValueFor, buildGolonganRowsPayload } from './golongan';
 
 const masterData = {
   brands: [
@@ -122,6 +122,42 @@ describe('computeGrandTotal', () => {
     ];
     // B absorbed into P (100/50), not counted twice
     expect(computeGrandTotal(simple)).toEqual({ target: 100, achievement: 50 });
+  });
+});
+
+describe('golonganStats', () => {
+  it('menghitung brand, tercapai, dan brand gugur di bawah 50%', () => {
+    const rows = [
+      { type: 'brand', label: 'B1', target: 100, achievement: 120 },
+      { type: 'brand', label: 'B2', target: 100, achievement: 80 },
+      { type: 'brand', label: 'B3', target: 100, achievement: 40 },
+      { type: 'total', label: 'TOTAL' },
+    ];
+    expect(golonganStats(rows)).toEqual({ brandCount: 3, achieved: 1, below50: 1 });
+  });
+
+  it('mengabaikan baris brand tanpa nama', () => {
+    expect(golonganStats([{ type: 'brand', label: '', target: 100, achievement: 100 }]))
+      .toEqual({ brandCount: 0, achieved: 0, below50: 0 });
+  });
+});
+
+describe('omzetAchievement', () => {
+  it('persentase capaian total golongan', () => {
+    const rows = [
+      { type: 'brand', label: 'B1', target: 100, achievement: 120 },
+      { type: 'brand', label: 'B2', target: 100, achievement: 80 },
+    ];
+    // grand 200/200 -> 100%; dengan 157.2 -> 78.6%
+    expect(omzetAchievement(rows)).toBe(100);
+    expect(omzetAchievement([
+      { type: 'brand', label: 'B1', target: 100, achievement: 120 },
+      { type: 'brand', label: 'B2', target: 100, achievement: 37.2 },
+    ])).toBeCloseTo(78.6, 1);
+  });
+
+  it('nol bila belum ada target', () => {
+    expect(omzetAchievement([])).toBe(0);
   });
 });
 

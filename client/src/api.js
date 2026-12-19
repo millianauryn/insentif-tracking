@@ -9,10 +9,22 @@ function buildUrl(path) {
   return `${BASE}${rel}`;
 }
 
+function getCookie(name) {
+  const value = `; ${document.cookie}`;
+  const parts = value.split(`; ${name}=`);
+  if (parts.length === 2) return parts.pop().split(';').shift();
+  return null;
+}
+
 async function raw(method, path, { params, data, timeout = 20000 } = {}) {
   const qs = params ? `?${new URLSearchParams(params).toString()}` : '';
   const headers = new Headers();
   if (data !== undefined) headers.set('Content-Type', 'application/json');
+  // CSRF double-submit: send csrf_token cookie as X-CSRF-Token header on state-changing requests.
+  if (['POST', 'PATCH', 'PUT', 'DELETE'].includes(method)) {
+    const csrf = getCookie('csrf_token');
+    if (csrf) headers.set('X-CSRF-Token', csrf);
+  }
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeout);
   let res;
@@ -61,7 +73,7 @@ export async function apiRequest(path, options = {}) {
 export async function downloadExcel(ids) {
   const res = await fetch(buildUrl('/api/documents/export-excel'), {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...(getCookie('csrf_token') ? { 'X-CSRF-Token': getCookie('csrf_token') } : {}) },
     credentials: 'include',
     body: JSON.stringify({ ids }),
   });
@@ -86,6 +98,54 @@ export async function downloadExcel(ids) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+export async function downloadMasterTemplate() {
+  const res = await fetch(buildUrl('/api/master-data/import-template'), { credentials: 'include' });
+  if (!res.ok) {
+    let body = null;
+    try { body = await res.json(); } catch { body = null; }
+    const error = new Error(body?.error?.message || 'Gagal mengunduh template Excel');
+    error.response = { status: res.status, data: body || {} };
+    if (res.status === 401) window.location.href = LOGIN_PATH;
+    throw error;
+  }
+  const blob = await res.blob();
+  const disposition = res.headers.get('Content-Disposition') || '';
+  const filename = /filename="?([^";]+)"?/i.exec(disposition)?.[1] || 'master-template.xlsx';
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export async function importMasterWorkbook(file) {
+  const form = new FormData();
+  form.append('file', file);
+  const headers = new Headers();
+  const csrf = getCookie('csrf_token');
+  if (csrf) headers.set('X-CSRF-Token', csrf);
+  const res = await fetch(buildUrl('/api/master-data/import'), {
+    method: 'POST',
+    headers,
+    credentials: 'include',
+    body: form,
+  });
+  let body = null;
+  try { body = await res.json(); } catch { body = null; }
+  if (!res.ok) {
+    const error = new Error(body?.error?.message || 'Import gagal');
+    error.code = body?.error?.code || 'REQUEST_FAILED';
+    error.status = res.status;
+    error.response = { status: res.status, data: body || {} };
+    if (res.status === 401) window.location.href = LOGIN_PATH;
+    throw error;
+  }
+  return body;
+}
+
 export function errMsg(error) {
   if (!error?.response) {
     return 'Tidak dapat terhubung ke server. Pastikan API berjalan di port 3002.';
@@ -99,6 +159,20 @@ export function errMsg(error) {
     error?.message ||
     'Terjadi kesalahan.'
   );
+}
+
+export function changePassword(currentPassword, newPassword) {
+  return apiRequest('/api/auth/change-password', {
+    method: 'POST',
+    body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
+  });
+}
+
+export function adminChangePassword(userId, newPassword) {
+  return apiRequest(`/api/auth/change-password/${userId}`, {
+    method: 'POST',
+    body: JSON.stringify({ new_password: newPassword }),
+  });
 }
 
 export function createDocument(input) {
@@ -147,6 +221,21 @@ export function previewSpvRows(params) {
 
 export function listUsers() {
   return apiRequest('/api/users')
+}
+
+export function getPageAccess() {
+  return apiRequest('/api/page-access')
+}
+
+export function getLogs(params = {}) {
+  const qs = new URLSearchParams(
+    Object.entries(params).filter(([, v]) => v !== undefined && v !== '' && v !== null),
+  ).toString()
+  return apiRequest(`/api/logs${qs ? `?${qs}` : ''}`)
+}
+
+export function setPageAccess(role, pageKey, allowed) {
+  return apiRequest('/api/page-access', { method: 'PUT', body: JSON.stringify({ role, page_key: pageKey, allowed }) })
 }
 
 export function createUser(input) {
