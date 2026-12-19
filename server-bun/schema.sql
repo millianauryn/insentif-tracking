@@ -251,3 +251,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_doc_kind_salesman_period ON incentive_docum
 CREATE UNIQUE INDEX IF NOT EXISTS uq_doc_kind_salesman_pos_period ON incentive_documents (doc_kind, salesman_position_id, period);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_doc_spv_range ON incentive_documents (doc_kind, position_id, period, period_end);
 
+
+CREATE TABLE IF NOT EXISTS login_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER,
+    username TEXT NOT NULL,
+    ip TEXT,
+    success INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);

@@ -74,6 +74,16 @@ export async function seedDatabase(): Promise<void> {
     }
   }
 
+  await db.execute(sql`CREATE TABLE IF NOT EXISTS login_logs (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NULL,
+    username VARCHAR(80) NOT NULL,
+    ip VARCHAR(64) NULL,
+    success TINYINT NOT NULL DEFAULT 1,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_login_logs_created (created_at)
+  )`);
+
   // Warna tag divisi (opsional, #RRGGBB).
   try { await db.execute(sql`ALTER TABLE divisions ADD COLUMN color VARCHAR(10)`); } catch (err: any) {
     const errno = err?.errno ?? err?.cause?.errno;

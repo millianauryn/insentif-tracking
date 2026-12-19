@@ -17,6 +17,7 @@ const Insetif = lazy(() => import('./pages/Insetif'));
 const Documents = lazy(() => import('./pages/Documents'));
 const SpvDocument = lazy(() => import('./pages/SpvDocument'));
 const Master = lazy(() => import('./pages/Master'));
+const Logs = lazy(() => import('./pages/Logs'));
 
 const INITIAL_SALES = {
   name: '', region: '', product: '', branch: 'Cabang Jakarta Selatan', divisi: '',
@@ -373,6 +374,18 @@ function App() {
           <Layout title="Data Master" breadcrumb={['Data Master']}>
             <Suspense fallback={<div role="status">Memuat…</div>}>
               <Master data={adminData} onRefresh={reloadMasterData} user={user} />
+            </Suspense>
+          </Layout>
+        ) : user ? (
+          <Navigate to={firstOpenPage(user)?.path || '/no-access'} replace={true} />
+        ) : <Navigate to="/login" replace={true} />}
+      />
+      <Route
+        path="/logs"
+        element={user && canManageAdmin(user) ? (
+          <Layout title="Log" breadcrumb={['Log']}>
+            <Suspense fallback={<div role="status">Memuat…</div>}>
+              <Logs />
             </Suspense>
           </Layout>
         ) : user ? (

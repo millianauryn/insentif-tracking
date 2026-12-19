@@ -2,21 +2,28 @@ import { useEffect, useRef, useState } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { Button } from './ui/button';
 import Modal from './Modal';
-import { ChevronDown, Clock, Eye, EyeOff, Lock, LogOut, Menu, X } from 'lucide-react';
+import { ChevronDown, Clock, Crown, Database, Eye, EyeOff, FileText, FolderOpen, LayoutDashboard, ClipboardList, Lock, LogOut, Menu, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { canOpenPage, firstOpenPage, PAGE_ORDER } from '../access';
 import pbgLogo from '../assets/logo-pbg.png';
 import { changePassword, errMsg } from '../api';
 
 const NAV = [
-  { to: '/dashboard', label: 'Dashboard', end: true, page: 'dashboard' },
-  { to: '/insetif', label: 'Analisa Dokumen', end: true, page: 'insetif' },
+  { to: '/dashboard', label: 'Dashboard', end: true, page: 'dashboard', icon: LayoutDashboard },
+  { to: '/insetif', label: 'Analisa Dokumen', end: true, page: 'insetif', icon: FileText },
 ];
 
 const DOC_CHILDREN = [
-  { to: '/documents/sales', label: 'Sales', page: 'documents_sales' },
-  { to: '/documents/spv', label: 'SPV', page: 'documents_spv' },
-  { to: '/documents/bm', label: 'BM', page: 'documents_bm' },
+  { to: '/documents/sales', label: 'Sales', page: 'documents_sales', icon: FileText },
+  { to: '/documents/spv', label: 'SPV', page: 'documents_spv', icon: ClipboardList },
+  { to: '/documents/bm', label: 'BM', page: 'documents_bm', icon: Crown },
+];
+
+// Riwayat aktivitas; hanya untuk superadmin, sama seperti Data Master.
+const LOG_CHILDREN = [
+  { to: '/logs?type=audit', label: 'Audit', icon: FileText },
+  { to: '/logs?type=login', label: 'Login', icon: Lock },
+  { to: '/logs?type=input', label: 'Input', icon: ClipboardList },
 ];
 
 function LiveClock() {
@@ -51,6 +58,7 @@ export default function Layout({ title, breadcrumb = [], actions, children }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [docOpen, setDocOpen] = useState(false);
+  const [logOpen, setLogOpen] = useState(false);
   const [changePwdOpen, setChangePwdOpen] = useState(false);
   const [changePwdLoading, setChangePwdLoading] = useState(false);
   const [changePwdCurrent, setChangePwdCurrent] = useState('');
@@ -288,9 +296,9 @@ export default function Layout({ title, breadcrumb = [], actions, children }) {
             type="button"
             aria-label="Tutup menu"
             onClick={() => setDrawerOpen(false)}
-            className="grid h-8 w-8 shrink-0 place-items-center rounded-md text-ink-500 transition-colors hover:bg-slate-100 hover:text-ink-900"
+            className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-ink-500 transition-colors hover:bg-slate-100 hover:text-ink-900"
           >
-            <X size={17} aria-hidden="true" />
+            <X size={15} aria-hidden="true" />
           </button>
         </div>
 
@@ -299,8 +307,10 @@ export default function Layout({ title, breadcrumb = [], actions, children }) {
           <div className="flex flex-col gap-0.5">
             {NAV.filter((item) => canOpenPage(user, item.page)).map((item) => {
               const active = item.end ? location.pathname === item.to : location.pathname.startsWith(item.to);
+              const ItemIcon = item.icon;
               return (
                 <NavLink key={item.label} to={item.to} className={rowClass(active)} aria-current={active ? 'page' : undefined}>
+                  <ItemIcon size={15} className="shrink-0" aria-hidden="true" />
                   {item.label}
                 </NavLink>
               );
@@ -314,22 +324,65 @@ export default function Layout({ title, breadcrumb = [], actions, children }) {
                   onClick={() => setDocOpen((v) => !v)}
                   className={`${rowClass(docActive)} w-full justify-between`}
                 >
-                  <span>Inputan Dokumen</span>
+                  <span className="inline-flex items-center gap-2">
+                    <FolderOpen size={15} className="shrink-0" aria-hidden="true" />
+                    Inputan Dokumen
+                  </span>
                   <ChevronDown size={14} aria-hidden="true" style={{ transform: docOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s' }} />
                 </button>
                 {docOpen && (
                   <div className="ml-3 mt-0.5 flex flex-col gap-0.5 border-l border-[var(--line)] pl-2">
-                    {docChildren.map((child) => (
-                      <NavLink
-                        key={child.to}
-                        to={child.to}
-                        className={({ isActive }) => `rounded-md px-2.5 py-1.5 text-[12.5px] font-semibold transition-colors ${
-                          isActive ? 'bg-emerald-50 text-emerald-800' : 'text-ink-600 hover:bg-slate-100 hover:text-ink-900'
-                        }`}
-                      >
-                        {child.label}
-                      </NavLink>
-                    ))}
+                    {docChildren.map((child) => {
+                      const ChildIcon = child.icon;
+                      return (
+                        <NavLink
+                          key={child.to}
+                          to={child.to}
+                          className={({ isActive }) => `flex items-center gap-2 rounded-md px-2.5 py-1.5 text-[12.5px] font-semibold transition-colors ${
+                            isActive ? 'bg-emerald-50 text-emerald-800' : 'text-ink-600 hover:bg-slate-100 hover:text-ink-900'
+                          }`}
+                        >
+                          <ChildIcon size={13} className="shrink-0" aria-hidden="true" />
+                          {child.label}
+                        </NavLink>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {isSuper && (
+              <div>
+                <button
+                  type="button"
+                  aria-expanded={logOpen}
+                  onClick={() => setLogOpen((v) => !v)}
+                  className={`${rowClass(location.pathname.startsWith('/logs'))} w-full justify-between`}
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <ClipboardList size={15} className="shrink-0" aria-hidden="true" />
+                    Log
+                  </span>
+                  <ChevronDown size={14} aria-hidden="true" style={{ transform: logOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s' }} />
+                </button>
+                {logOpen && (
+                  <div className="ml-3 mt-0.5 flex flex-col gap-0.5 border-l border-[var(--line)] pl-2">
+                    {LOG_CHILDREN.map((child) => {
+                      const ChildIcon = child.icon;
+                      return (
+                        <NavLink
+                          key={child.to}
+                          to={child.to}
+                          className={({ isActive }) => `flex items-center gap-2 rounded-md px-2.5 py-1.5 text-[12.5px] font-semibold transition-colors ${
+                            isActive ? 'bg-emerald-50 text-emerald-800' : 'text-ink-600 hover:bg-slate-100 hover:text-ink-900'
+                          }`}
+                        >
+                          <ChildIcon size={13} className="shrink-0" aria-hidden="true" />
+                          {child.label}
+                        </NavLink>
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -341,6 +394,7 @@ export default function Layout({ title, breadcrumb = [], actions, children }) {
                 className={rowClass(location.pathname.startsWith('/master'))}
                 aria-current={location.pathname.startsWith('/master') ? 'page' : undefined}
               >
+                <Database size={15} className="shrink-0" aria-hidden="true" />
                 Data Master
               </NavLink>
             )}

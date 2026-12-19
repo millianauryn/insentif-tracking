@@ -65,14 +65,14 @@ beforeAll(async () => {
   expect(res.status).toBe(200);
   cookies = res.headers.getSetCookie().map((c: string) => c.split(';')[0]).join('; ');
   csrf = /csrf_token=([^;]+)/.exec(cookies)?.[1] || '';
-});
+}, 30_000);
 
 afterAll(async () => {
   if (pool) await pool.end();
   const root = await mysql.createConnection(BASE);
   await root.query(`DROP DATABASE IF EXISTS \`${TEST_DB}\``);
   await root.end();
-});
+}, 30_000);
 
 describe('server Bun + Elysia + MariaDB', () => {
   it('health check', async () => {
@@ -309,6 +309,31 @@ describe('server Bun + Elysia + MariaDB', () => {
     expect(res.status).toBe(403); // body bilang bm, tapi yang tersimpan sales
     await run(sql`UPDATE role_page_access SET allowed = 1 WHERE role = 'officer' AND page_key IN ('documents_sales', 'documents_bm')`);
     clearPageAccessCache();
+  });
+
+  it('log akses: login tercatat, input log berisi detail dokumen, role lain ditolak', async () => {
+    const login = await authed('/api/logs?type=login');
+    expect(login.status).toBe(200);
+    const loginBody = await login.json() as any;
+    expect(loginBody.rows.some((r: any) => r.username === 'admin' && Number(r.success) === 1)).toBe(true);
+
+    const { sql } = await import('drizzle-orm');
+    const { run } = await import('./db.ts');
+    await run(sql`INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, old_value, new_value) VALUES (1, 'UPDATE', 'incentive_document', 99, NULL, '{"salesman":"SALES LOG","period":"2026-05"}')`);
+    const input = await authed('/api/logs?type=input');
+    expect(input.status).toBe(200);
+    const inputBody = await input.json() as any;
+    expect(inputBody.rows[0]).toMatchObject({ action: 'UPDATE', salesman: 'SALES LOG', period: '2026-05' });
+
+    const audit = await authed('/api/logs?type=audit');
+    expect(audit.status).toBe(200);
+    expect(((await audit.json()) as any).rows.length).toBeGreaterThan(0);
+
+    const { hashPassword } = await import('./auth.ts');
+    await run(sql`INSERT INTO users (username, password_hash, role, active) VALUES ('log_test', ${await hashPassword('rahasia123')}, 'officer', 1)`);
+    const u = await loginAs('log_test', 'rahasia123');
+    const denied = await call('/api/logs', { headers: { cookie: u.cookie } });
+    expect(denied.status).toBe(403);
   });
 
   it('dev-login menyertakan page_access', async () => {

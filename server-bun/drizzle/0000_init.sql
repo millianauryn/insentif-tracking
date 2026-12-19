@@ -271,3 +271,14 @@ CREATE INDEX `idx_user_branches_branch` ON `user_branches` (`branch_id`);--> sta
 CREATE UNIQUE INDEX `uq_doc_kind_salesman_period` ON `incentive_documents` (`doc_kind`,`salesman`,`period`);--> statement-breakpoint
 CREATE UNIQUE INDEX `uq_doc_kind_salesman_pos_period` ON `incentive_documents` (`doc_kind`,`salesman_position_id`,`period`);--> statement-breakpoint
 CREATE UNIQUE INDEX `uq_doc_spv_range` ON `incentive_documents` (`doc_kind`,`position_id`,`period`,`period_end`);--> statement-breakpoint
+CREATE TABLE `login_logs` (
+	`id` int AUTO_INCREMENT NOT NULL,
+	`user_id` int,
+	`username` varchar(80) NOT NULL,
+	`ip` varchar(64),
+	`success` tinyint NOT NULL DEFAULT 1,
+	`created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	CONSTRAINT `login_logs_id` PRIMARY KEY(`id`),
+	CONSTRAINT `login_logs_user_id_users_id_fk` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE set null,
+	CONSTRAINT `idx_login_logs_created` INDEX(`created_at`)
+);--> statement-breakpoint

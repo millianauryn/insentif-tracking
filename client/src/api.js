@@ -227,6 +227,13 @@ export function getPageAccess() {
   return apiRequest('/api/page-access')
 }
 
+export function getLogs(params = {}) {
+  const qs = new URLSearchParams(
+    Object.entries(params).filter(([, v]) => v !== undefined && v !== '' && v !== null),
+  ).toString()
+  return apiRequest(`/api/logs${qs ? `?${qs}` : ''}`)
+}
+
 export function setPageAccess(role, pageKey, allowed) {
   return apiRequest('/api/page-access', { method: 'PUT', body: JSON.stringify({ role, page_key: pageKey, allowed }) })
 }

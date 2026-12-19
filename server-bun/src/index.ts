@@ -4,7 +4,7 @@ import { Elysia } from 'elysia';
 import { eq, sql } from 'drizzle-orm';
 import { db, seedDatabase } from './db.ts';
 import { pool } from './database.ts';
-import { sessions, users, userBranches, rolePageAccess } from './schema.ts';
+import { sessions, users, userBranches, rolePageAccess, loginLogs } from './schema.ts';
 import {
   hashPassword, verifyPassword, createSession, deleteSession, validateUsername,
   validatePassword, isCookieSecure, createCsrfToken,
@@ -20,6 +20,7 @@ import { criteriaRoutes } from './routes/criteria.ts';
 import { documentsRoutes } from './routes/documents.ts';
 import { exportRoutes } from './routes/export.ts';
 import { devAuthRoutes } from './routes/dev-auth.ts';
+import { logsRoutes } from './routes/logs.ts';
 import { PAGES, ROLES } from './pageAccess.ts';
 import type { CookieJar } from './types.ts';
 
@@ -102,18 +103,33 @@ async function serveStatic(request: Request, urlPath: string, set: any): Promise
   if (!filePath) return '';
 
   // Aset ber-hash: kirim .gz kalau browser menerima gzip (dikompresi saat build).
-  if (isAsset && (request.headers.get('accept-encoding') || '').includes('gzip') && fs.existsSync(`${filePath}.gz`)) {
-    filePath = `${filePath}.gz`;
-    set.headers['Content-Encoding'] = 'gzip';
-    set.headers['Vary'] = 'Accept-Encoding';
-  }
+  const gzip = isAsset && (request.headers.get('accept-encoding') || '').includes('gzip') && fs.existsSync(`${filePath}.gz`);
+  if (gzip) filePath = `${filePath}.gz`;
 
   const file = Bun.file(filePath);
   if (!(await file.exists())) return '';
   const ext = path.extname(filePath.replace(/\.gz$/, ''));
-  set.headers['Content-Type'] = MIME[ext] || 'application/octet-stream';
-  set.headers['Cache-Control'] = ext === '.html' ? 'no-store' : 'public, max-age=0, must-revalidate';
-  return new Response(file);
+  // Header dikirim eksplisit pada Response: tipe dari Bun.file(.gz) akan
+  // menimpa set.headers dan membuat browser menolak script (application/gzip).
+  const headers: Record<string, string> = {
+    'Content-Type': MIME[ext] || 'application/octet-stream',
+    'Cache-Control': ext === '.html' ? 'no-store' : 'public, max-age=0, must-revalidate',
+  };
+  if (gzip) {
+    headers['Content-Encoding'] = 'gzip';
+    headers['Vary'] = 'Accept-Encoding';
+  }
+  Object.assign(set.headers, headers);
+  return new Response(file, { headers });
+}
+
+// Catat percobaan login; gagal mencatat tidak boleh menggagalkan login.
+async function recordLogin(username: string, userId: number | null, ip: string, success: boolean): Promise<void> {
+  try {
+    await db.insert(loginLogs).values({ username, userId, ip, success: success ? 1 : 0 });
+  } catch (err: any) {
+    console.warn('[login-log] gagal mencatat:', err?.message);
+  }
 }
 
 function buildApp() {
@@ -193,10 +209,17 @@ function buildApp() {
         id: users.id, username: users.username, passwordHash: users.passwordHash, role: users.role,
         active: users.active, avatarKey: users.avatarKey, avatarColor: users.avatarColor,
       }).from(users).where(eq(users.username, username)).limit(1).then((r) => r[0]);
-      if (!user || !user.active) throw unauthorized('AUTH_INVALID', 'Invalid credentials');
-      if (!(await verifyPassword(password, user.passwordHash))) throw unauthorized('AUTH_INVALID', 'Invalid credentials');
+      if (!user || !user.active) {
+        await recordLogin(String(username || ''), null, ip, false);
+        throw unauthorized('AUTH_INVALID', 'Invalid credentials');
+      }
+      if (!(await verifyPassword(password, user.passwordHash))) {
+        await recordLogin(String(username), Number(user.id), ip, false);
+        throw unauthorized('AUTH_INVALID', 'Invalid credentials');
+      }
 
       const session = await createSession(user.id);
+      await recordLogin(String(username), Number(user.id), ip, true);
       const branchIds = (await db.select({ branchId: userBranches.branchId }).from(userBranches).where(eq(userBranches.userId, user.id)))
         .map((r) => r.branchId);
       const userCriteriaIds = await criteriaIdsForUser(user.id, user.role);
@@ -313,6 +336,7 @@ function buildApp() {
     .use(criteriaRoutes())
     .use(exportRoutes())
     .use(documentsRoutes())
+    .use(logsRoutes())
     .get('/api/health', () => ({
       status: 'ok',
       service: 'incentive-tracking-api',

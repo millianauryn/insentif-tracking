@@ -242,3 +242,13 @@ export const rolePageAccess = mysqlTable('role_page_access', {
   pageKey: varchar('page_key', { length: 40 }).notNull(),
   allowed: tinyint('allowed').notNull().default(0),
 }, (t) => [primaryKey({ columns: [t.role, t.pageKey] })]);
+
+// Riwayat login: satu baris per percobaan login (berhasil atau gagal).
+export const loginLogs = mysqlTable('login_logs', {
+  id: int('id').autoincrement().primaryKey(),
+  userId: int('user_id').references(() => users.id, { onDelete: 'set null' }),
+  username: varchar('username', { length: 80 }).notNull(),
+  ip: varchar('ip', { length: 64 }),
+  success: tinyint('success').notNull().default(1),
+  createdAt,
+}, (t) => [index('idx_login_logs_created').on(t.createdAt)]);
