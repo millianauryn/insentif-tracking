@@ -230,8 +230,8 @@ function App() {
         } else if (r.type === 'divisi') {
           if (!r.divisi || !divisionNames.has(String(r.divisi).toLowerCase())) continue;
         } else if (r.type === 'principal') {
-          // Principal tanpa angka sendiri (hanya nama) dibuang.
-          if (r.target == null && r.achievement == null && r.percentage == null) continue;
+          // Principal tanpa nilai % positif dibuang, sama seperti brand.
+          if (r.percentage == null || r.percentage <= 0) continue;
         } else if (r.type === 'total' || r.type === 'total-divisi') {
           if (!Number(r.target) && !Number(r.achievement)) continue;
         }
