@@ -63,13 +63,51 @@ function periodLabel(raw: string): string {
   return name ? `${name} ${m[2]}` : raw.trim();
 }
 
+// Bulatkan ke ATAS 2 desimal: cukup 2-3 angka penting, tidak menampilkan
+// deretan desimal mentah (21.0769... -> 21.08).
+export function roundUp(value: number, decimals = 2): number {
+  const f = 10 ** decimals;
+  return Math.ceil((value - Number.EPSILON) * f) / f;
+}
+
 // Persen di file berupa pecahan (0.84). Nilai > 2 dianggap sudah persen.
 function asPercent(value: number | null): number | null {
   if (value === null) return null;
-  return Math.abs(value) <= 2 ? Math.round(value * 10000) / 100 : value;
+  return Math.abs(value) <= 2 ? roundUp(value * 100) : roundUp(value);
 }
 
+// Maksimal 2 desimal (pembulatan biasa) untuk nominal uang.
+const round2 = (n: number | null): number | null => (n === null ? null : Math.round(n * 100) / 100);
+
 const upper = (v: unknown) => cellText(v).toUpperCase();
+
+type RowKind = 'brand' | 'principal' | 'divisi' | 'total-divisi' | 'total';
+
+// Jenis baris dibaca dari warna fill Excel (seperti membaca tabel manual):
+// hijau = grup/principal, biru = total divisi, kuning = grand total,
+// krem (warna tema bertint) = divisi, putih = brand. Label dipakai saat ambigu.
+export function rowKindFromStyle(label: string, fill: any): RowKind {
+  const up = upper(label).replace(/\s+/g, ' ');
+  const argb = String(fill?.fgColor?.argb || '').toUpperCase();
+  const themeTinted = fill?.fgColor?.theme !== undefined && Number(fill?.fgColor?.tint || 0) > 0.2;
+  let color: 'blue' | 'yellow' | 'green' | 'cream' | 'plain' = 'plain';
+  if (/^[0-9A-F]{8}$/.test(argb)) {
+    const r = parseInt(argb.slice(2, 4), 16);
+    const g = parseInt(argb.slice(4, 6), 16);
+    const b = parseInt(argb.slice(6, 8), 16);
+    if (r > 200 && g > 200 && b < 120) color = 'yellow';
+    else if (b > 170 && r < 120) color = 'blue';
+    else if (g > 130 && r < 190 && b < 150) color = 'green';
+  } else if (themeTinted) {
+    color = 'cream';
+  }
+
+  if (color === 'blue' || up.startsWith('TOTAL DIVISI') || up.startsWith('T O T A L DIVISI')) return 'total-divisi';
+  if (color === 'yellow' || up === 'TOTAL' || up === 'T O T A L') return 'total';
+  if (up.startsWith('DIVISI') || color === 'cream') return 'divisi';
+  if (color === 'green') return 'principal';
+  return 'brand';
+}
 
 export function parseIncentiveWorkbook(workbook: ExcelJS.Workbook): ParsedIncentive {
   const ws = workbook.worksheets[0];
@@ -103,24 +141,22 @@ export function parseIncentiveWorkbook(workbook: ExcelJS.Workbook): ParsedIncent
     if (upper(label) === 'GOLONGAN') continue;
     const vals = [1, 2, 3, 4, 5].map((c) => rowText(r, c));
     const isPrincipalHeader = vals.every((v) => v && v.toUpperCase() === vals[0].toUpperCase());
-    if (isPrincipalHeader) {
-      golongan.push({ label: vals[0], type: 'principal', divisi: null, target: null, achievement: null, percentage: null, ket: null, is_group: true });
-      continue;
-    }
-    const target = cellNumber(ws.getRow(r).getCell(2).value);
-    const achievement = cellNumber(ws.getRow(r).getCell(3).value);
+    const target = round2(cellNumber(ws.getRow(r).getCell(2).value));
+    const achievement = round2(cellNumber(ws.getRow(r).getCell(3).value));
     const pct = asPercent(cellNumber(ws.getRow(r).getCell(4).value));
     const ket = rowText(r, 5) || null;
-    const up = upper(label).replace(/\s+/g, ' ');
-    if (up.startsWith('DIVISI')) {
-      golongan.push({ label, type: 'divisi', divisi: label.replace(/^DIVISI\s*/i, '').trim() || null, target, achievement, percentage: pct, ket, is_group: true });
-    } else if (up.startsWith('TOTAL DIVISI') || up.startsWith('T O T A L DIVISI')) {
-      golongan.push({ label, type: 'total-divisi', divisi: null, target, achievement, percentage: pct, ket, is_group: true });
-    } else if (up.startsWith('TOTAL') || up.startsWith('T O T A L')) {
-      golongan.push({ label, type: 'total', divisi: null, target, achievement, percentage: pct, ket, is_group: true });
-    } else {
-      golongan.push({ label, type: 'brand', divisi: null, target, achievement, percentage: pct, ket, is_group: false });
-    }
+    let kind = rowKindFromStyle(label, ws.getRow(r).getCell(1).fill);
+    if (kind === 'brand' && isPrincipalHeader) kind = 'principal';
+    golongan.push({
+      label,
+      type: kind,
+      divisi: kind === 'divisi' ? (label.replace(/^DIVISI\s*/i, '').trim() || null) : null,
+      target,
+      achievement,
+      percentage: pct,
+      ket,
+      is_group: kind !== 'brand',
+    });
   }
 
   const criteria: ParsedCriteriaRow[] = [];
@@ -129,11 +165,11 @@ export function parseIncentiveWorkbook(workbook: ExcelJS.Workbook): ParsedIncent
     for (let r = criteriaStart + 1; r <= ws.rowCount; r += 1) {
       const raw = rowText(r, 1);
       const label = raw.replace(/^[-\s]+/, '').trim();
-      const target = cellNumber(ws.getRow(r).getCell(2).value);
-      const achievement = cellNumber(ws.getRow(r).getCell(3).value);
+      const target = round2(cellNumber(ws.getRow(r).getCell(2).value));
+      const achievement = round2(cellNumber(ws.getRow(r).getCell(3).value));
       const pctRaw = cellNumber(ws.getRow(r).getCell(4).value);
       const ket = rowText(r, 5) || null;
-      const incentive = cellNumber(ws.getRow(r).getCell(6).value);
+      const incentive = round2(cellNumber(ws.getRow(r).getCell(6).value));
       if (!label) {
         if (incentive !== null) insentifTotal = incentive;
         continue;
@@ -151,6 +187,7 @@ export function parseIncentiveWorkbook(workbook: ExcelJS.Workbook): ParsedIncent
       const sum = criteria.reduce((s, c) => s + (c.incentive_amount || 0), 0);
       insentifTotal = sum || null;
     }
+    insentifTotal = round2(insentifTotal);
   }
 
   return {
