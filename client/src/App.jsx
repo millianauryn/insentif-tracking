@@ -211,13 +211,36 @@ function App() {
     }));
     if (parsed.period) setPeriod(parsed.period);
     if (Array.isArray(parsed.golongan_rows) && parsed.golongan_rows.length) {
-      setGolonganRows(parsed.golongan_rows.map((r) => makeRow({
+      // Hanya baris yang punya nilai sendiri yang dipakai. Tercapai selalu
+      // memakai kolom %, bukan angka Rp. Baris divisi harus ada di master.
+      const divisionNames = new Set((adminData?.masterData?.divisions || []).map((d) => String(d.name).toLowerCase()));
+      const kept = [];
+      for (const r of parsed.golongan_rows) {
+        if (r.type === 'brand') {
+          // Nilai sendiri = % tercapai atau status KET; target Rp saja tidak cukup.
+          if (r.percentage == null && !r.ket) continue;
+        } else if (r.type === 'divisi') {
+          if (!r.divisi || !divisionNames.has(String(r.divisi).toLowerCase())) continue;
+        }
+        kept.push(r);
+      }
+      // Principal tanpa brand di bawahnya tidak berguna.
+      const withBrands = kept.filter((r, i) => {
+        if (r.type !== 'principal') return true;
+        for (let j = i + 1; j < kept.length; j += 1) {
+          if (kept[j].type === 'brand') return true;
+          if (['principal', 'divisi', 'total', 'total-divisi'].includes(kept[j].type)) return false;
+        }
+        return false;
+      });
+      setGolonganRows(withBrands.map((r) => makeRow({
         label: r.label || '',
         divisi: r.divisi || '',
         isGroup: !!r.is_group,
         type: r.type,
-        target: r.target ?? (r.type === 'brand' ? 100 : ''),
-        achievement: r.achievement ?? '',
+        target: r.type === 'brand' ? 100 : (r.target ?? ''),
+        // Tercapai hanya dari kolom %; KET Gugur berarti 0, bukan angka Rp.
+        achievement: r.percentage ?? (r.ket ? 0 : ''),
       })));
     }
     if (Array.isArray(parsed.criteria_rows) && parsed.criteria_rows.length) {
