@@ -12,9 +12,9 @@ const W = 760;
 
 // Grafik garis sederhana (SVG): sumbu Y nominal, sumbu X label bulan.
 // lines: [{ color, values, label, dashed? }]; dashedAt = garis putus-putus horizontal.
-export function LineChart({ labels, lines, dashedAt = null, dashedLabel = '', height = 250, ariaLabel }) {
+export function LineChart({ labels, lines, dashedAt = null, dashedLabel = '', height = 180, ariaLabel }) {
   const H = height;
-  const P = { l: 58, r: 16, t: 18, b: 30 };
+  const P = { l: 46, r: 12, t: 12, b: 24 };
   const all = [...lines.flatMap((l) => l.values), ...(dashedAt ? [dashedAt] : [])].map(Number).filter(Number.isFinite);
   const max = Math.max(1, ...all) * 1.1;
   const n = labels.length;
@@ -24,17 +24,15 @@ export function LineChart({ labels, lines, dashedAt = null, dashedLabel = '', he
   const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => max * f);
 
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={ariaLabel} className="w-full">
+    <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={ariaLabel} className="w-full max-w-[760px]">
       {ticks.map((t, i) => (
         <g key={i}>
           <line x1={P.l} x2={W - P.r} y1={y(t)} y2={y(t)} stroke="#EDF1EF" strokeWidth="1" />
-          <text x={P.l - 8} y={y(t) + 3} textAnchor="end" fontSize="10" fill="#7B8985">{shortMoney(t)}</text>
+          <text x={P.l - 6} y={y(t) + 3} textAnchor="end" fontSize="9" fill="#7B8985">{shortMoney(t)}</text>
         </g>
       ))}
       {labels.map((label, i) => (
-        (n <= 12 || i % 2 === 0) && (
-          <text key={`${label}-${i}`} x={x(i)} y={H - 10} textAnchor="middle" fontSize="10" fill="#7B8985">{label}</text>
-        )
+        <text key={`${label}-${i}`} x={x(i)} y={H - 8} textAnchor="middle" fontSize="9" fill="#7B8985">{label}</text>
       ))}
       {dashedAt !== null && (
         <g>
@@ -50,13 +48,13 @@ export function LineChart({ labels, lines, dashedAt = null, dashedLabel = '', he
             d={path(line.values)}
             fill="none"
             stroke={line.color}
-            strokeWidth={line.dashed ? 1.5 : 2.2}
+            strokeWidth={line.dashed ? 1.3 : 1.8}
             strokeDasharray={line.dashed ? '6 5' : undefined}
             strokeLinejoin="round"
             strokeLinecap="round"
           />
           {line.values.map((v, i) => (
-            <circle key={i} cx={x(i)} cy={y(v)} r="3" fill="#fff" stroke={line.color} strokeWidth="1.8">
+            <circle key={i} cx={x(i)} cy={y(v)} r="2.4" fill="#fff" stroke={line.color} strokeWidth="1.5">
               <title>{`${line.label} · ${labels[i]}: Rp ${(Number(v) || 0).toLocaleString('id-ID')}`}</title>
             </circle>
           ))}
@@ -196,11 +194,11 @@ export default function OmzetChart({ positions = [], masterData = {} }) {
           <p className="mt-1 text-[12px] text-ink-400">Buat dokumen dengan kriteria TOTAL OMZET untuk melihat grafik.</p>
         </div>
       ) : (
-        <div className="space-y-6">
+        <div className="space-y-4">
           <section>
-            <h2 className="text-[13px] font-bold text-ink-900">Tren omzet {year}</h2>
-            <p className="mb-1 text-[11.5px] text-ink-500">
-              Garis tahun ini disambung dari Desember {year - 1} sampai Januari {year + 1}. Garis putus-putus = rata-rata omzet {year - 1}.
+            <h2 className="text-[12.5px] font-bold text-ink-900">Tren omzet {year}</h2>
+            <p className="mb-0.5 text-[11px] text-ink-500">
+              Disambung dari Desember {year - 1} sampai Januari {year + 1}. Putus-putus = rata-rata omzet {year - 1}.
             </p>
             <Legend items={[
               { label: `Omzet ${year}`, color: '#1F6B50' },
@@ -215,9 +213,9 @@ export default function OmzetChart({ positions = [], masterData = {} }) {
             />
           </section>
 
-          <section className="border-t border-[var(--line)] pt-5">
-            <h2 className="text-[13px] font-bold text-ink-900">Apples to Apples</h2>
-            <p className="mb-1 text-[11.5px] text-ink-500">Omzet per bulan, {year - 1} dibanding {year}.</p>
+          <section className="border-t border-[var(--line)] pt-4">
+            <h2 className="text-[12.5px] font-bold text-ink-900">Apples to Apples</h2>
+            <p className="mb-0.5 text-[11px] text-ink-500">Omzet per bulan, {year - 1} dibanding {year}.</p>
             <Legend items={[
               { label: `${year - 1}`, color: '#1D4ED8' },
               { label: `${year}`, color: '#B42318' },
