@@ -90,16 +90,23 @@ export function computeGrandTotal(rows) {
   return sumScope(rows);
 }
 
-// TOTAL OMZET tidak diisi manual: nilainya persentase capaian total golongan.
-// Baris TOTAL yang punya nilai (mis. hasil import Excel, ditimbang target Rp)
-// dipakai apa adanya; bila kosong, dihitung dari seluruh baris.
-export function omzetAchievement(rows) {
-  const totalRow = [...(rows || [])].reverse().find(
-    (r) => r.type === 'total' && r.achievement !== '' && r.achievement !== null && r.achievement !== undefined,
-  );
-  if (totalRow) return Number(totalRow.achievement) || 0;
+// TOTAL OMZET memakai nominal total golongan. Baris TOTAL yang sudah berisi
+// angka (mis. hasil import Excel) dipakai apa adanya; bila kosong, dijumlah
+// dari seluruh baris.
+export function omzetTotals(rows) {
+  const totalRow = [...(rows || [])].reverse().find((r) => r.type === 'total');
   const grand = computeGrandTotal(rows);
-  return grand.target > 0 ? (grand.achievement / grand.target) * 100 : 0;
+  const target = Number(totalRow?.target) || grand.target;
+  const achievement = totalRow?.achievement !== '' && totalRow?.achievement !== null && totalRow?.achievement !== undefined
+    ? Number(totalRow.achievement) || 0
+    : grand.achievement;
+  return { target, achievement };
+}
+
+// Persen omzet otomatis dari nominal di atas.
+export function omzetAchievement(rows) {
+  const { target, achievement } = omzetTotals(rows);
+  return target > 0 ? (achievement / target) * 100 : 0;
 }
 
 // Ringkasan brand untuk kriteria GOLONGAN PRODUK (target = jumlah brand,

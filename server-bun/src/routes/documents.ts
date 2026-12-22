@@ -400,12 +400,11 @@ async function upsertCriteriaRows(tx: Executor, documentId: number, criteria: an
   if (!Array.isArray(criteria)) return;
   const existing = await rowsX(tx, sql`SELECT criteria_id, label FROM document_criteria_rows WHERE document_id = ${documentId}`);
   const existingIds = new Set(existing.map((r) => Number(r.criteria_id)));
-  const omzetIds = new Set(existing.filter((r) => r.label === 'TOTAL OMZET').map((r) => Number(r.criteria_id)));
   for (const r of criteria) {
     if (!existingIds.has(Number(r.criteria_id))) continue;
     // Call compliance tidak punya target/tercapai, hanya persen.
     const isCall = String(r.label || '').trim().toUpperCase() === 'CALL COMPLIANCE';
-    const target = isCall ? null : omzetIds.has(Number(r.criteria_id)) ? 100 : parseMoney(r.target_value);
+    const target = isCall ? null : parseMoney(r.target_value);
     const achievement = isCall ? null : parseMoney(r.achievement_value);
     const pctTarget = target ?? 0;
     const pctAchievement = achievement ?? 0;

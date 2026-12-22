@@ -7,12 +7,12 @@ import ComboSelect from '../components/ComboSelect';
 import MonthPicker from '../components/MonthPicker';
 import './CompactTable.css';
 import { isGugurCriteria } from '../lib/criteria';
-import { computeTotalFor, computeTotalAutoFor, computeGrandTotal, principalValueFor } from '../lib/golongan';
+import { computeTotalFor, computeGrandTotal, principalValueFor } from '../lib/golongan';
 import { deleteDocument, errMsg, getDocumentHistory, parseIncentiveExcel } from '../api';
 import { branchRegionIds } from '../lib/orgTree';
 import { activeSalesOptions } from '../lib/positionFilters';
 import { formatMoney, parseMoney, parseMoneyInput } from '../lib/money';
-import { fmtPct } from '../lib/format';
+import { fmtNum, fmtPct } from '../lib/format';
 import { terbilang } from '../lib/terbilang';
 
 const JENIS_OPTIONS = [
@@ -152,7 +152,7 @@ function GolonganRow({ row, index, allRows, onUpdate, onRemove, onJenisChange, c
   if (row.type === 'divisi') {
     return (
       <tr {...trProps} className={`golongan-divisi-row${rowStateClass}`}>
-        <td colSpan={5}>
+        <td colSpan={6}>
           <label className="text-[11px] font-semibold text-ink-700 mr-2">Divisi</label>
           <select
             value={row.divisi || ''}
@@ -201,7 +201,6 @@ function GolonganRow({ row, index, allRows, onUpdate, onRemove, onJenisChange, c
 
   // Total rows: auto dari principal + brand; bisa ditimpa manual lewat kolom pencapaian.
   if (row.type === 'total-divisi' || row.type === 'total') {
-    const auto = computeTotalAutoFor(allRows, index);
     const total = computeTotalFor(allRows, index);
     const tPct = total.target > 0 ? (total.achievement / total.target) * 100 : 0;
     const tStatus = total.target > 0 && tPct >= 100 ? 'Tercapai' : 'Gugur';
@@ -209,8 +208,9 @@ function GolonganRow({ row, index, allRows, onUpdate, onRemove, onJenisChange, c
       <tr {...trProps} className={`font-semibold${rowStateClass}`}>
         <td>{row.type === 'total-divisi' ? divisiSelect(row.divisi || '', (v) => onUpdate(row.id, 'divisi', v)) : <input value={row.label || ''} onChange={(e) => onUpdate(row.id, 'label', e.target.value)} disabled={!canEdit} />}</td>
         <td>{jenisSelect}</td>
-        <td className="text-right">{total.target > 0 ? '100%' : ''}</td>
-        <td><span className="pct-input"><input type="number" min="0" step="0.01" value={row.achievement ?? ''} onChange={(e) => onUpdate(row.id, 'achievement', e.target.value)} disabled={!canEdit} placeholder={auto.achievement ? String(auto.achievement) : ''} aria-label={`Tercapai persen total ${index + 1}`} /><span>%</span></span></td>
+        <td className="text-right whitespace-nowrap">{total.target > 0 ? fmtNum(total.target) : ''}</td>
+        <td><MoneyInput value={row.achievement} onCommit={(v) => onUpdate(row.id, 'achievement', v)} disabled={!canEdit} ariaLabel={`Tercapai nominal total ${index + 1}`} /></td>
+        <td className="text-right whitespace-nowrap">{total.target > 0 ? `${tPct.toFixed(2)}%` : ''}</td>
         <td>{total.target > 0 ? <StatusMark ok={tStatus === 'Tercapai'} /> : ''}</td>
         <td className="text-center">{actionCell}</td>
       </tr>
@@ -226,8 +226,9 @@ function GolonganRow({ row, index, allRows, onUpdate, onRemove, onJenisChange, c
       <tr {...trProps} className={`font-semibold${rowStateClass}`}>
         <td>{nameFieldFor('principal')}</td>
         <td>{jenisSelect}</td>
-        <td>100%</td>
-        <td><span className="pct-input"><input type="number" min="0" step="0.01" value={row.achievement ?? ''} onChange={(e) => onUpdate(row.id, 'achievement', e.target.value)} disabled={!canEdit} aria-label={`Tercapai persen principal ${index + 1}`} /><span>%</span></span></td>
+        <td><MoneyInput value={row.target} onCommit={(v) => onUpdate(row.id, 'target', v)} disabled={!canEdit} ariaLabel={`Target nominal principal ${index + 1}`} /></td>
+        <td><MoneyInput value={row.achievement} onCommit={(v) => onUpdate(row.id, 'achievement', v)} disabled={!canEdit} ariaLabel={`Tercapai nominal principal ${index + 1}`} /></td>
+        <td className="text-right whitespace-nowrap">{eff.target > 0 ? `${pPct.toFixed(2)}%` : ''}</td>
         <td>{eff.target > 0 ? <StatusMark ok={pStatus === 'Tercapai'} /> : ''}</td>
         <td className="text-center">{actionCell}</td>
       </tr>
@@ -238,8 +239,9 @@ function GolonganRow({ row, index, allRows, onUpdate, onRemove, onJenisChange, c
     <tr {...trProps} className={rowStateClass}>
       <td>{nameFieldFor(row.type || 'brand')}</td>
       <td>{jenisSelect}</td>
-      <td>100%</td>
-      <td><span className="pct-input"><input type="number" min="0" step="0.01" value={row.achievement ?? ''} onChange={(e) => onUpdate(row.id, 'achievement', e.target.value)} disabled={!canEdit} aria-label={`Tercapai persen baris ${index + 1}`} /><span>%</span></span></td>
+      <td><MoneyInput value={row.target} onCommit={(v) => onUpdate(row.id, 'target', v)} disabled={!canEdit} ariaLabel={`Target nominal baris ${index + 1}`} /></td>
+      <td><MoneyInput value={row.achievement} onCommit={(v) => onUpdate(row.id, 'achievement', v)} disabled={!canEdit} ariaLabel={`Tercapai nominal baris ${index + 1}`} /></td>
+      <td className="text-right whitespace-nowrap">{target > 0 ? `${pct.toFixed(2)}%` : ''}</td>
       <td>{statusLabel ? <StatusMark ok={status === 'Tercapai'} /> : ''}</td>
       <td className="text-center">{actionCell}</td>
     </tr>
@@ -299,8 +301,9 @@ export function GolonganTable({ rows, onUpdate, onRemove, onJenisChange, onAdd, 
           <tr className="golongan-header">
             <th>GOLONGAN</th>
             <th className="w-[130px]">JENIS</th>
-            <th>TARGET</th>
-            <th>TERCAPAI (%)</th>
+            <th>TARGET (Rp)</th>
+            <th>TERCAPAI (Rp)</th>
+            <th>%</th>
             <th>KET</th>
             <th className="w-[50px]" aria-label="Aksi" />
           </tr>
@@ -308,7 +311,7 @@ export function GolonganTable({ rows, onUpdate, onRemove, onJenisChange, onAdd, 
         {canEdit && (
           <tbody>
             <tr className="golongan-divisi-row">
-              <td colSpan={5}>
+              <td colSpan={6}>
                 <label className="text-[11px] font-semibold text-ink-700 mr-2">Divisi</label>
                 <select
                   value={salesDivisi || ''}
@@ -362,7 +365,7 @@ export function GolonganTable({ rows, onUpdate, onRemove, onJenisChange, onAdd, 
 
 function KriteriaRow({ row, onUpdate, canEdit, incentiveEditable }) {
   const label = String(row.label || '').trim().toUpperCase();
-  // TOTAL OMZET: target tetap 100%, pencapaian dari total golongan.
+  // TOTAL OMZET: nominal Rp dari total golongan, persen dihitung otomatis.
   const isOmzet = label === 'TOTAL OMZET';
   // GOLONGAN PRODUK: target = jumlah brand, tercapai = brand tercapai (otomatis).
   const isGolProduk = label === 'GOLONGAN PRODUK';
@@ -370,7 +373,7 @@ function KriteriaRow({ row, onUpdate, canEdit, incentiveEditable }) {
   const isGugur50 = label === 'GOL YG GUGUR KURANG DARI 50%';
   // CALL COMPLIANCE: tanpa target/tercapai, hanya persen yang diisi.
   const isCallCompliance = label === 'CALL COMPLIANCE';
-  const target = isOmzet ? 100 : (parseMoney(row.target_value) ?? 0);
+  const target = parseMoney(row.target_value) ?? 0;
   const achievement = parseMoney(row.achievement_value) ?? 0;
   const percentage = target > 0 ? (achievement / target) * 100 : 0;
   const effectivePercentage = isCallCompliance ? (parseMoney(row.percentage_value) ?? 0) : percentage;
@@ -382,13 +385,13 @@ function KriteriaRow({ row, onUpdate, canEdit, incentiveEditable }) {
   return (
     <tr className="kriteria-row">
       <td>{row.label}</td>
-      {isOmzet ? <td>100%</td> : isCallCompliance ? <td className="text-center text-[var(--ink-3)]">-</td> : isGolProduk ? (
+      {isOmzet ? <td className="text-right whitespace-nowrap">{target ? fmtNum(target) : ''}</td> : isCallCompliance ? <td className="text-center text-[var(--ink-3)]">-</td> : isGolProduk ? (
         <td><input type="number" value={row.target_value ?? ''} disabled aria-label="Target golongan produk (jumlah brand)" /></td>
       ) : (
         <td><input type="number" min="0" value={row.target_value ?? ''} onChange={(e) => onUpdate(row.criteria_id, 'target_value', e.target.value)} disabled={!canEdit} /></td>
       )}
       {isOmzet ? (
-        <td><span className="pct-input"><input type="number" min="0" step="0.01" value={row.achievement_value ?? ''} disabled aria-label="Tercapai total omzet (%) dari tabel golongan" /><span>%</span></span></td>
+        <td className="text-right whitespace-nowrap">{achievement ? fmtNum(achievement) : ''}</td>
       ) : isCallCompliance ? (
         <td className="text-center text-[var(--ink-3)]">-</td>
       ) : isGolProduk || isGugur50 ? (

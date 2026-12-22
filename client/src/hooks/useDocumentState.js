@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { computeTotalFor, computeGrandTotal, golonganStats, omzetAchievement } from '../lib/golongan';
+import { computeTotalFor, computeGrandTotal, golonganStats, omzetTotals } from '../lib/golongan';
 import { parseMoney } from '../lib/money';
 import { currentPeriodLabel } from '../lib/period';
 
@@ -41,10 +41,15 @@ export function useDocumentState() {
   // TOTAL OMZET = persentase capaian total; GOLONGAN PRODUK = jumlah brand dan
   // brand tercapai; baris gugur <50% = jumlah brand yang gugur (target manual).
   useEffect(() => {
-    const omzet = omzetAchievement(golonganRows);
+    const omzet = omzetTotals(golonganRows);
+    const omzetPct = omzet.target > 0 ? (omzet.achievement / omzet.target) * 100 : 0;
     const stats = golonganStats(golonganRows);
     const derived = {
-      'TOTAL OMZET': { achievement_value: omzet ? omzet.toFixed(2) : '' },
+      'TOTAL OMZET': {
+        target_value: omzet.target ? String(omzet.target) : '',
+        achievement_value: omzet.achievement ? String(omzet.achievement) : '',
+        percentage_value: omzetPct ? omzetPct.toFixed(2) : '',
+      },
       'GOLONGAN PRODUK': { target_value: String(stats.brandCount), achievement_value: String(stats.achieved) },
       'GOL YG GUGUR KURANG DARI 50%': { achievement_value: String(stats.below50) },
     };

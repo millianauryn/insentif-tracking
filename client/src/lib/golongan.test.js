@@ -158,12 +158,13 @@ describe('omzetAchievement', () => {
     expect(omzetAchievement([])).toBe(0);
   });
 
-  it('memakai nilai baris TOTAL bila sudah diisi (mis. import Excel)', () => {
+  it('memakai nominal baris TOTAL bila sudah diisi (mis. import Excel)', () => {
     const rows = [
       { type: 'brand', label: 'B1', target: 100, achievement: 120 },
       { type: 'total', label: 'TOTAL', target: 200, achievement: 84 },
     ];
-    expect(omzetAchievement(rows)).toBe(84);
+    // nominal Rp: 84 / 200 = 42%
+    expect(omzetAchievement(rows)).toBe(42);
   });
 });
 

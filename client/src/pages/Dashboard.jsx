@@ -231,18 +231,17 @@ export default function Dashboard({ documents = [], user, positions = [], master
   const matrixCell = (doc, label) => {
     const row = (detailById.get(doc.id)?.criteria_rows || []).find((r) => r.label === label);
     if (!row) return formatMode === 'check' ? gugurMark() : '';
-    const isOmzet = label === 'TOTAL OMZET';
     const isCall = label === 'CALL COMPLIANCE';
-    const target = isOmzet ? 100 : (parseMoney(row.target_value) ?? 0);
+    const target = parseMoney(row.target_value) ?? 0;
     const ach = parseMoney(row.achievement_value) ?? 0;
     const pct = isCall
       ? (parseMoney(row.percentage_value) ?? (target > 0 ? (ach / target) * 100 : 0))
-      : isOmzet ? ach : (target > 0 ? (ach / target) * 100 : 0);
+      : (target > 0 ? (ach / target) * 100 : 0);
     if (formatMode === 'pct') {
       return <span className={target > 0 && pct >= 100 ? 'matrix-ok' : 'matrix-muted'}>{target > 0 ? `${pct.toFixed(0)}%` : '-'}</span>;
     }
     if (formatMode === 'nilai') {
-      return <span className="num">{isOmzet ? `${ach.toFixed(1)}%` : fmtNum(row.achievement_value)}</span>;
+      return <span className="num">{fmtNum(row.achievement_value)}</span>;
     }
     if (target <= 0 && pct < 100) return gugurMark();
     return pct >= 100

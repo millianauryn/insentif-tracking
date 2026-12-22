@@ -45,28 +45,29 @@ describe('Documents render smoke', () => {
     expect(html).not.toContain('Wilayah (Kota)');
   });
 
-  it('pencapaian principal manual, tanpa placeholder dari brand di atasnya', () => {
+  it('principal memakai nominal Rp manual, bukan dari brand di atasnya', () => {
     const rows = [
       { id: 'b1', label: 'ANTIS', type: 'brand', isGroup: false, target: '100', achievement: '40' },
       { id: 'p1', label: 'ENESIS', type: 'principal', isGroup: true, target: '', achievement: '' },
     ];
     const html = renderToString(<Documents {...baseProps} golonganRows={rows} />);
-    const input = html.match(/<input[^>]*aria-label="Tercapai persen principal 2"[^>]*>/)?.[0] ?? '';
-    expect(input).not.toContain('placeholder="40"');
-    expect(input).not.toContain('readonly');
-    expect(input).not.toContain('disabled');
+    const target = html.match(/<input[^>]*aria-label="Target nominal principal 2"[^>]*>/)?.[0] ?? '';
+    const achievement = html.match(/<input[^>]*aria-label="Tercapai nominal principal 2"[^>]*>/)?.[0] ?? '';
+    expect(target).toContain('type="text"');
+    expect(achievement).toContain('type="text"');
+    expect(achievement).not.toContain('disabled');
   });
 
-  it('pencapaian baris total bisa diedit dengan placeholder auto', () => {
+  it('baris total menampilkan nominal Rp dan persen otomatis', () => {
     const rows = [
       { id: 'b1', label: 'ANTIS', type: 'brand', isGroup: false, target: '100', achievement: '40' },
       { id: 't1', label: 'TOTAL', type: 'total', isGroup: false, target: '', achievement: '' },
     ];
     const html = renderToString(<Documents {...baseProps} golonganRows={rows} />);
-    const input = html.match(/<input[^>]*aria-label="Tercapai persen total 2"[^>]*>/)?.[0] ?? '';
-    expect(input).toContain('placeholder="40"');
-    expect(input).not.toContain('readonly');
+    const input = html.match(/<input[^>]*aria-label="Tercapai nominal total 2"[^>]*>/)?.[0] ?? '';
+    expect(input).toContain('type="text"');
     expect(input).not.toContain('disabled');
+    expect(html).toContain('40.00%');
   });
 
   it('halaman SPV tidak lagi placeholder', () => {

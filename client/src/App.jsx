@@ -242,11 +242,10 @@ function App() {
         divisi: r.divisi || '',
         isGroup: !!r.is_group,
         type: r.type,
-        // Form memakai skala persen untuk semua baris; kolom Rp Excel tidak
-        // dicampur ke sini (target brand memang selalu 100%).
-        target: 100,
-        // Tercapai hanya dari kolom %, tidak pernah dari angka Rp.
-        achievement: r.percentage ?? '',
+        // Nominal Rp dari file; kolom % dipakai untuk memutuskan baris mana
+        // yang bernilai, bukan sebagai nilai tercapai.
+        target: r.target ?? '',
+        achievement: r.achievement ?? '',
       })));
     }
     if (Array.isArray(parsed.criteria_rows) && parsed.criteria_rows.length) {
