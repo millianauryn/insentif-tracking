@@ -227,6 +227,27 @@ export function getPageAccess() {
   return apiRequest('/api/page-access')
 }
 
+// Upload file laporan insentif (.xlsx) dan kembalikan nilai siap isi form.
+export async function parseIncentiveExcel(file) {
+  const form = new FormData()
+  form.append('file', file)
+  const csrf = getCookie('csrf_token')
+  const res = await fetch(buildUrl('/api/documents/parse-excel'), {
+    method: 'POST',
+    headers: csrf ? { 'X-CSRF-Token': csrf } : {},
+    credentials: 'include',
+    body: form,
+  })
+  let body = null
+  try { body = await res.json() } catch { body = null }
+  if (!res.ok) {
+    const error = new Error(body?.error?.message || 'Gagal membaca file Excel')
+    error.response = { status: res.status, data: body || {} }
+    throw error
+  }
+  return body
+}
+
 export function getLogs(params = {}) {
   const qs = new URLSearchParams(
     Object.entries(params).filter(([, v]) => v !== undefined && v !== '' && v !== null),

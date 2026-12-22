@@ -201,6 +201,43 @@ function App() {
     }
   }, [toast, errMsg, getDocument, navigate, setSpvTargetId, setDocumentId, setDocumentStatus, setDocumentFormatId, setGolonganRows, setCriteriaRows, setSales, setPeriod, setInsentifTotal, setKwitansi, criteria, defaultGolonganRows, makeRow]);
 
+  // Isi form sales dari file Excel insentif (header, golongan, kriteria).
+  const applyParsedExcel = useCallback((parsed) => {
+    setSales((prev) => ({
+      ...prev,
+      name: parsed.salesman || prev.name,
+      region: parsed.wilayah || prev.region,
+      product: parsed.product || prev.product,
+    }));
+    if (parsed.period) setPeriod(parsed.period);
+    if (Array.isArray(parsed.golongan_rows) && parsed.golongan_rows.length) {
+      setGolonganRows(parsed.golongan_rows.map((r) => makeRow({
+        label: r.label || '',
+        divisi: r.divisi || '',
+        isGroup: !!r.is_group,
+        type: r.type,
+        target: r.target ?? (r.type === 'brand' ? 100 : ''),
+        achievement: r.achievement ?? '',
+      })));
+    }
+    if (Array.isArray(parsed.criteria_rows) && parsed.criteria_rows.length) {
+      setCriteriaRows((rows) => rows.map((row) => {
+        const hit = parsed.criteria_rows.find(
+          (c) => String(c.label || '').trim().toUpperCase() === String(row.label || '').trim().toUpperCase(),
+        );
+        if (!hit) return row;
+        return {
+          ...row,
+          target_value: hit.target_value ?? '',
+          achievement_value: hit.achievement_value ?? '',
+          percentage_value: hit.percentage_value ?? '',
+          incentive_amount: hit.incentive_amount ?? '',
+        };
+      }));
+    }
+    if (parsed.insentif_total != null) setInsentifTotal(parsed.insentif_total);
+  }, [setSales, setPeriod, setGolonganRows, setCriteriaRows, setInsentifTotal, makeRow]);
+
   const cancelEdit = useCallback(() => {
     setDocumentId(null);
     setDocumentStatus('');
@@ -224,6 +261,7 @@ function App() {
           setDocuments={setDocuments}
           onCreate={saveDraft}
           onUpdate={updateDraft}
+          onImportExcel={applyParsedExcel}
           onLoad={loadDocument}
           onCancel={cancelEdit}
           onDelete={removeDocument}

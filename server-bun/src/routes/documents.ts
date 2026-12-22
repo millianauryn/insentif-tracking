@@ -1,8 +1,10 @@
 import { Elysia } from 'elysia';
 import { sql, type SQL } from 'drizzle-orm';
 import { authDerive, requirePage, requireUser } from '../middleware.ts';
-import { forbidden, notFound, conflict, unprocessable, ApiError } from '../http.ts';
+import { forbidden, notFound, conflict, unprocessable, badRequest, ApiError } from '../http.ts';
 import { db, resolveSalesmanPositionId } from '../db.ts';
+import { parseIncentiveWorkbook } from '../excel-import.ts';
+import ExcelJS from 'exceljs';
 import { spvScopeError, computeSpvRows, spvCriteriaRows, storeSpvCriteriaRows, parseMoney, safeIncentiveAmount } from '../spv.ts';
 import { docKindPage } from '../pageAccess.ts';
 import type { AuthUser } from '../types.ts';
@@ -137,6 +139,24 @@ export function documentsRoutes() {
         ? await spvCriteriaRows(await getDocument(existing.id))
         : computed.criteria_rows;
       return { ...computed, criteria_rows: criteria };
+    })
+    // Baca file laporan insentif Excel dan kembalikan nilai siap isi form.
+    .post('/parse-excel', async ({ authUser, body }) => {
+      const user = requireUser(authUser);
+      await requirePage(user, 'documents_sales', 'documents_spv', 'documents_bm');
+      const file = (body as any)?.file as File | undefined;
+      if (!file || typeof (file as any).arrayBuffer !== 'function') {
+        throw badRequest('File Excel wajib diunggah (field: file).');
+      }
+      const buffer = await file.arrayBuffer();
+      if (!buffer.byteLength) throw badRequest('File Excel kosong.');
+      const workbook = new ExcelJS.Workbook();
+      try {
+        await workbook.xlsx.load(Buffer.from(buffer) as any);
+      } catch {
+        throw new ApiError(400, 'IMPORT_INVALID_FILE', 'File tidak valid atau bukan .xlsx yang benar.');
+      }
+      return parseIncentiveWorkbook(workbook);
     })
     .get('/:id/history', async ({ authUser, params }) => {
       const user = requireUser(authUser);

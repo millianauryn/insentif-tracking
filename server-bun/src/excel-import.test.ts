@@ -1,0 +1,81 @@
+import { describe, expect, it } from 'bun:test';
+import ExcelJS from 'exceljs';
+import { parseIncentiveWorkbook } from './excel-import.ts';
+
+// Workbook tiruan berformat sama dengan laporan insentif asli.
+function sampleWorkbook(): ExcelJS.Workbook {
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet('Sheet1');
+  ws.getCell('A1').value = 'PERHITUNGAN  INSENTIVE';
+  ws.getCell('A2').value = 'WILAYAH : PALANGKARAYA';
+  ws.getCell('A3').value = 'SALESMAN : PBJ-ADITYA';
+  ws.getCell('A4').value = 'PRODUK : SSI-SANMAS';
+  ws.getCell('A5').value = 'BULAN : SEPTEMBER 2026';
+  ws.getCell('A7').value = 'GOLONGAN';
+  ws.getCell('B7').value = 'TARGET';
+  ws.getCell('A9').value = 'PULAU BARU';
+  for (const c of ['B', 'C', 'D', 'E']) ws.getCell(`${c}9`).value = 'PULAU BARU';
+  ws.getCell('A10').value = 'PERMEN TANGO';
+  ws.getCell('B10').value = 100;
+  ws.getCell('C10').value = 120;
+  ws.getCell('D10').value = 1.2;
+  ws.getCell('E10').value = 'Tercapai';
+  ws.getCell('A11').value = 'PERMEN STATION RASA';
+  ws.getCell('B11').value = 100;
+  ws.getCell('C11').value = 40;
+  ws.getCell('D11').value = 0.4;
+  ws.getCell('E11').value = 'Gugur';
+  ws.getCell('A12').value = 'TOTAL PULAU BARU';
+  ws.getCell('B12').value = 200;
+  ws.getCell('C12').value = 160;
+  ws.getCell('D12').value = 0.8;
+  ws.getCell('E12').value = 'Gugur';
+  ws.getCell('A13').value = 'T O T A L';
+  ws.getCell('B13').value = 200;
+  ws.getCell('C13').value = 160;
+  ws.getCell('D13').value = 0.8;
+  ws.getCell('E13').value = 'Gugur';
+  ws.getCell('A15').value = 'KRITERIA';
+  ws.getCell('B15').value = 'TARGET';
+  ws.getCell('C15').value = 'TERCAPAI';
+  ws.getCell('D15').value = 'TERCAPAI';
+  ws.getCell('E15').value = 'KET';
+  ws.getCell('F15').value = 'INSENTIVE';
+  ws.getCell('A16').value = 'KRITERIA';
+  ws.getCell('B16').value = 'TARGET';
+  ws.getCell('C16').value = 'JUMLAH';
+  ws.getCell('D16').value = '%';
+  ws.getCell('E16').value = 'KET';
+  ws.getCell('F16').value = 'YG DPT';
+  ws.getCell('A17').value = ' - EFFECTIVE CALLS';
+  ws.getCell('B17').value = 21;
+  ws.getCell('C17').value = 21.08;
+  ws.getCell('D17').value = 1.003663;
+  ws.getCell('E17').value = 'Tercapai';
+  ws.getCell('F17').value = 158076.92;
+  ws.getCell('A18').value = ' - CALL COMPLIANCE';
+  ws.getCell('D18').value = 0.6328125;
+  ws.getCell('F19').value = 486819.23;
+  return wb;
+}
+
+describe('parseIncentiveWorkbook', () => {
+  it('membaca header, golongan, kriteria, dan total insentif', () => {
+    const p = parseIncentiveWorkbook(sampleWorkbook());
+    expect(p.salesman).toBe('PBJ-ADITYA');
+    expect(p.wilayah).toBe('PALANGKARAYA');
+    expect(p.product).toBe('SSI-SANMAS');
+    expect(p.period).toBe('September 2026');
+
+    const types = p.golongan_rows.map((r) => r.type);
+    expect(types).toEqual(['principal', 'brand', 'brand', 'total', 'total']);
+    const brand = p.golongan_rows.find((r) => r.label === 'PERMEN TANGO');
+    expect(brand).toMatchObject({ type: 'brand', target: 100, achievement: 120, percentage: 120, ket: 'Tercapai' });
+
+    const ec = p.criteria_rows.find((r) => r.label === 'EFFECTIVE CALLS');
+    expect(ec).toMatchObject({ target_value: 21, achievement_value: 21.08, percentage_value: 100.37, incentive_amount: 158076.92 });
+    const call = p.criteria_rows.find((r) => r.label === 'CALL COMPLIANCE');
+    expect(call).toMatchObject({ target_value: null, achievement_value: null, percentage_value: 63.28 });
+    expect(p.insentif_total).toBe(486819.23);
+  });
+});

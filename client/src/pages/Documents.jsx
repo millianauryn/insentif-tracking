@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { Button } from '../components/ui/button';
 import Icon from '../components/Icon';
 import PickerChips from '../components/PickerChips';
@@ -8,7 +8,7 @@ import MonthPicker from '../components/MonthPicker';
 import './CompactTable.css';
 import { isGugurCriteria } from '../lib/criteria';
 import { computeTotalFor, computeTotalAutoFor, computeGrandTotal, principalAutoValue, principalValueFor } from '../lib/golongan';
-import { deleteDocument, getDocumentHistory } from '../api';
+import { deleteDocument, errMsg, getDocumentHistory, parseIncentiveExcel } from '../api';
 import { branchRegionIds } from '../lib/orgTree';
 import { activeSalesOptions } from '../lib/positionFilters';
 import { parseMoney } from '../lib/money';
@@ -441,6 +441,7 @@ export default function Documents({
   insentifTotal, setInsentifTotal,
   documentStatus, saved,
   salesDivisi, setSalesDivisi,
+  onImportExcel,
   masterData = EMPTY_MASTER,
   positions = [],
   width = '100%', // customizable width for the editor preview
@@ -450,6 +451,25 @@ export default function Documents({
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyData, setHistoryData] = useState(null);
   const [historyLoading, setHistoryLoading] = useState(false);
+
+  // Upload laporan insentif Excel: parse di server, isi form lewat onImportExcel.
+  const excelRef = useRef(null);
+  const [importing, setImporting] = useState(false);
+  const [importError, setImportError] = useState('');
+  const handleExcelFile = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !onImportExcel) return;
+    setImporting(true);
+    setImportError('');
+    try {
+      onImportExcel(await parseIncentiveExcel(file));
+    } catch (err) {
+      setImportError(errMsg(err));
+    } finally {
+      setImporting(false);
+    }
+  };
 
   const openHistory = async () => {
     if (!documentId) return;
@@ -672,8 +692,17 @@ export default function Documents({
         <div className="section-heading">
           <div className="section-icon blue"><Icon><path d="M4 5h16v14H4z"/><path d="M8 9h8M8 13h5"/></Icon></div>
           <div><h2>Informasi Dokumen</h2><p>Data dasar dokumen insentif sales.</p></div>
+          {canEdit && onImportExcel && (
+            <div className="ml-auto flex items-center gap-2">
+              <input ref={excelRef} type="file" accept=".xlsx" className="hidden" onChange={handleExcelFile} aria-label="Pilih file Excel insentif" />
+              <Button variant="outline" size="sm" type="button" onClick={() => excelRef.current?.click()} disabled={importing}>
+                {importing ? 'Membaca...' : 'Upload Excel'}
+              </Button>
+            </div>
+          )}
           {documentStatus === 'Final' && <span className="draft-badge final-badge">Final</span>}
         </div>
+        {importError && <p className="form-error mb-2" role="alert">{importError}</p>}
         <div className="form-grid">
           {isSuper ? (
             <>

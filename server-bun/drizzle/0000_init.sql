@@ -280,5 +280,5 @@ CREATE TABLE `login_logs` (
 	`created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
 	CONSTRAINT `login_logs_id` PRIMARY KEY(`id`),
 	CONSTRAINT `login_logs_user_id_users_id_fk` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE set null,
-	CONSTRAINT `idx_login_logs_created` INDEX(`created_at`)
+	INDEX `idx_login_logs_created` (`created_at`)
 );--> statement-breakpoint
