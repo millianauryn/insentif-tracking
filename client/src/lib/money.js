@@ -8,3 +8,30 @@ export function parseMoney(value) {
   const n = Number(s);
   return Number.isFinite(n) ? n : null;
 }
+
+// Angka yang diketik manusia: "1.234.567", "1.234.567,89", "1234567.89".
+// Koma = desimal (gaya Indonesia); titik = ribuan bila berpola 3 digit,
+// selain itu titik dianggap desimal ("1234.56").
+export function parseMoneyInput(value) {
+  if (value === null || value === undefined) return null;
+  let s = String(value).trim().replace(/\s|Rp/gi, '');
+  if (!s) return null;
+  const neg = s.startsWith('-');
+  s = s.replace(/[^0-9.,]/g, '').replace(/^-/, '');
+  if (!s) return null;
+  let normalized;
+  if (s.includes(',')) normalized = s.replace(/\./g, '').replace(',', '.');
+  else if (/^\d{1,3}(\.\d{3})+$/.test(s)) normalized = s.replace(/\./g, '');
+  else normalized = s;
+  const n = Number(normalized);
+  if (!Number.isFinite(n)) return null;
+  return neg ? -n : n;
+}
+
+// Tampilan ribuan gaya Indonesia (titik), maksimal 2 desimal.
+export function formatMoney(value) {
+  if (value === null || value === undefined || value === '') return '';
+  const n = Number(value);
+  if (!Number.isFinite(n)) return '';
+  return n.toLocaleString('id-ID', { maximumFractionDigits: 2 });
+}

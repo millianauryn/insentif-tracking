@@ -11,7 +11,7 @@ import { computeTotalFor, computeTotalAutoFor, computeGrandTotal, principalValue
 import { deleteDocument, errMsg, getDocumentHistory, parseIncentiveExcel } from '../api';
 import { branchRegionIds } from '../lib/orgTree';
 import { activeSalesOptions } from '../lib/positionFilters';
-import { parseMoney } from '../lib/money';
+import { formatMoney, parseMoney, parseMoneyInput } from '../lib/money';
 import { fmtPct } from '../lib/format';
 import { terbilang } from '../lib/terbilang';
 
@@ -66,11 +66,38 @@ export function buildBrandOptions(brands, principals, allRows, currentId, active
   return out;
 }
 
-// Status input officer: centang bila tercapai, silang bila belum.
+// Input uang: tampil berribuan saat tidak diedit, menerima ketikan mentah
+// ("1.234.567", "1234.56", "1.234,56") saat diedit. Nilai dikirim saat blur.
+function MoneyInput({ value, onCommit, disabled, ariaLabel }) {
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState('');
+  const shown = editing ? text : formatMoney(value);
+  return (
+    <input
+      type="text"
+      inputMode="decimal"
+      value={shown}
+      disabled={disabled}
+      aria-label={ariaLabel}
+      onFocus={() => { setEditing(true); setText(value === null || value === undefined ? '' : String(value)); }}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={() => {
+        setEditing(false);
+        const parsed = parseMoneyInput(text);
+        onCommit(parsed === null ? '' : String(parsed));
+      }}
+    />
+  );
+}
+
+// Status input officer: teks jelas, bukan hanya ikon/warna.
 function StatusMark({ ok }) {
-  return ok
-    ? <span className="mark ok" aria-label="Tercapai" title="Tercapai">✓</span>
-    : <span className="mark gugur" aria-label="Gugur" title="Gugur">✗</span>;
+  return (
+    <span className={`mark ${ok ? 'ok' : 'gugur'} inline-flex items-center gap-1 text-[11.5px] font-semibold whitespace-nowrap`}>
+      <span aria-hidden="true">{ok ? '✓' : '✗'}</span>
+      {ok ? 'Tercapai' : 'Gugur'}
+    </span>
+  );
 }
 
 function GolonganRow({ row, index, allRows, onUpdate, onRemove, onJenisChange, canEdit, dnd, divisions, brands, principals, activeDivisi, selectedPrincipalNames }) {
@@ -381,7 +408,7 @@ function KriteriaRow({ row, onUpdate, canEdit, incentiveEditable }) {
       ) : (
         <td>{(isCallCompliance || target > 0) ? <StatusMark ok={status === 'Tercapai'} /> : ''}</td>
       )}
-      <td><input type="number" value={gugur ? '0' : (row.incentive_amount ?? '')} onChange={(e) => onUpdate(row.criteria_id, 'incentive_amount', e.target.value)} disabled={gugur || (!canEdit && !incentiveEditable)} aria-label={`Insentive ${row.label}`} /></td>
+      <td><MoneyInput value={gugur ? 0 : row.incentive_amount} onCommit={(v) => onUpdate(row.criteria_id, 'incentive_amount', v)} disabled={gugur || (!canEdit && !incentiveEditable)} ariaLabel={`Insentive ${row.label}`} /></td>
     </tr>
   );
 }
@@ -415,12 +442,11 @@ export function KriteriaTable({ rows, onUpdate, canEdit, totalOverride, onTotalC
             <td />
             <td />
             <td>
-              <input
-                type="number"
+              <MoneyInput
                 value={totalValue === '' || totalValue === null || Number.isNaN(totalValue) ? '' : totalValue}
-                onChange={(e) => onTotalChange(e.target.value === '' ? null : Number(e.target.value))}
+                onCommit={(v) => onTotalChange(v === '' ? null : Number(v))}
                 disabled={!canEdit && !totalEditable}
-                aria-label="Total insentif"
+                ariaLabel="Total insentif"
               />
             </td>
           </tr>
