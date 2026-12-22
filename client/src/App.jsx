@@ -18,6 +18,7 @@ const Documents = lazy(() => import('./pages/Documents'));
 const SpvDocument = lazy(() => import('./pages/SpvDocument'));
 const Master = lazy(() => import('./pages/Master'));
 const Logs = lazy(() => import('./pages/Logs'));
+const OmzetChart = lazy(() => import('./pages/OmzetChart'));
 
 const INITIAL_SALES = {
   name: '', region: '', product: '', branch: 'Cabang Jakarta Selatan', divisi: '',
@@ -393,6 +394,14 @@ function App() {
               onDelete={removeDocument}
               onNewDoc={() => { setDocumentId(null); navigate('/documents'); }}
             />
+          </Suspense>
+        </Layout>
+      ) : <Navigate to="/login" replace={true} />}
+      />
+      <Route path="/grafik" element={user ? (
+        <Layout title="Grafik Omzet" breadcrumb={['Grafik Omzet']}>
+          <Suspense fallback={<div role="status">Memuat…</div>}>
+            <OmzetChart positions={positions} masterData={adminData?.masterData} />
           </Suspense>
         </Layout>
       ) : <Navigate to="/login" replace={true} />}

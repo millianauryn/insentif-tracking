@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { Button } from './ui/button';
 import Modal from './Modal';
-import { ChevronDown, Clock, Crown, Database, Eye, EyeOff, FileText, FolderOpen, LayoutDashboard, ClipboardList, Lock, LogOut, Menu, X } from 'lucide-react';
+import { ChartLine, ChevronDown, Clock, Crown, Database, Eye, EyeOff, FileText, FolderOpen, LayoutDashboard, ClipboardList, Lock, LogOut, Menu, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { canOpenPage, firstOpenPage, PAGE_ORDER } from '../access';
 import pbgLogo from '../assets/logo-pbg.png';
@@ -11,6 +11,7 @@ import { changePassword, errMsg } from '../api';
 const NAV = [
   { to: '/dashboard', label: 'Dashboard', end: true, page: 'dashboard', icon: LayoutDashboard },
   { to: '/insetif', label: 'Analisa Dokumen', end: true, page: 'insetif', icon: FileText },
+  { to: '/grafik', label: 'Grafik Omzet', end: true, page: 'insetif', icon: ChartLine },
 ];
 
 const DOC_CHILDREN = [
