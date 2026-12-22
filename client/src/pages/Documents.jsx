@@ -7,11 +7,12 @@ import ComboSelect from '../components/ComboSelect';
 import MonthPicker from '../components/MonthPicker';
 import './CompactTable.css';
 import { isGugurCriteria } from '../lib/criteria';
-import { computeTotalFor, computeTotalAutoFor, computeGrandTotal, principalAutoValue, principalValueFor } from '../lib/golongan';
+import { computeTotalFor, computeTotalAutoFor, computeGrandTotal, principalValueFor } from '../lib/golongan';
 import { deleteDocument, errMsg, getDocumentHistory, parseIncentiveExcel } from '../api';
 import { branchRegionIds } from '../lib/orgTree';
 import { activeSalesOptions } from '../lib/positionFilters';
 import { parseMoney } from '../lib/money';
+import { fmtPct } from '../lib/format';
 import { terbilang } from '../lib/terbilang';
 
 const JENIS_OPTIONS = [
@@ -189,9 +190,8 @@ function GolonganRow({ row, index, allRows, onUpdate, onRemove, onJenisChange, c
     );
   }
 
-  // Principal: pencapaian otomatis = jumlah brand di atasnya; bisa ditimpa manual.
+  // Principal: nilai diisi manual (atau dari import), tidak dari brand di atasnya.
   if (row.type === 'principal') {
-    const auto = principalAutoValue(allRows, index);
     const eff = principalValueFor(allRows, index);
     const pPct = eff.target > 0 ? (eff.achievement / eff.target) * 100 : 0;
     const pStatus = eff.target > 0 && pPct >= 100 ? 'Tercapai' : 'Gugur';
@@ -200,7 +200,7 @@ function GolonganRow({ row, index, allRows, onUpdate, onRemove, onJenisChange, c
         <td>{nameFieldFor('principal')}</td>
         <td>{jenisSelect}</td>
         <td>100%</td>
-        <td><span className="pct-input"><input type="number" min="0" step="0.01" value={row.achievement ?? ''} onChange={(e) => onUpdate(row.id, 'achievement', e.target.value)} disabled={!canEdit} placeholder={auto.count > 0 ? String(auto.achievement) : ''} aria-label={`Tercapai persen principal ${index + 1}`} /><span>%</span></span></td>
+        <td><span className="pct-input"><input type="number" min="0" step="0.01" value={row.achievement ?? ''} onChange={(e) => onUpdate(row.id, 'achievement', e.target.value)} disabled={!canEdit} aria-label={`Tercapai persen principal ${index + 1}`} /><span>%</span></span></td>
         <td>{eff.target > 0 ? <StatusMark ok={pStatus === 'Tercapai'} /> : ''}</td>
         <td className="text-center">{actionCell}</td>
       </tr>
@@ -374,7 +374,7 @@ function KriteriaRow({ row, onUpdate, canEdit, incentiveEditable }) {
       ) : isCallCompliance ? (
         <td><span className="pct-input"><input type="number" min="0" step="0.01" value={row.percentage_value ?? ''} onChange={(e) => onUpdate(row.criteria_id, 'percentage_value', e.target.value)} disabled={!canEdit} aria-label="Call Compliance (%)" /><span>%</span></span></td>
       ) : (
-        <td>{target > 0 ? `${percentage.toFixed(1)}%` : ''}</td>
+        <td>{target > 0 ? fmtPct(percentage) : ''}</td>
       )}
       {isGugur50 ? (
         <td></td>

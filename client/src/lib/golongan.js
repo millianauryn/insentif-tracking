@@ -1,31 +1,11 @@
-// Auto sum for a principal: sum of brand rows above it since last separator (linked brands).
-// Manual override: non-empty row.target / row.achievement replaces the auto sum (per field).
-export function principalAutoValue(rows, pi) {
-  let target = 0;
-  let achievement = 0;
-  let count = 0;
-  for (let i = pi - 1; i >= 0; i--) {
-    const r = rows[i];
-    if (r.type === 'principal' || r.type === 'total-divisi' || r.type === 'total' || r.type === 'divisi') break;
-    if (r.type === 'brand') {
-      target += Number(r.target) || 0;
-      achievement += Number(r.achievement) || 0;
-      count++;
-    }
-  }
-  return { target, achievement, count };
+// Principal selalu manual: nilainya yang diisi officer (atau dari file import),
+// tidak diambil dari baris brand di atasnya.
+export function principalValueFor(rows, pi) {
+  const p = rows[pi] || {};
+  return { target: Number(p.target) || 0, achievement: Number(p.achievement) || 0 };
 }
 
-export function principalValueFor(rows, pi) {
-  const p = rows[pi];
-  const auto = principalAutoValue(rows, pi);
-  const manualTarget = p.target !== '' && p.target !== null && p.target !== undefined;
-  const manualAchievement = p.achievement !== '' && p.achievement !== null && p.achievement !== undefined;
-  return {
-    target: manualTarget ? Number(p.target) || 0 : auto.target,
-    achievement: manualAchievement ? Number(p.achievement) || 0 : auto.achievement,
-  };
-}
+const hasValue = (v) => v !== '' && v !== null && v !== undefined;
 
 // Sum a scope without double-counting: brands linked above a principal are
 // counted once through the principal, standalone brands (no principal below
@@ -41,10 +21,16 @@ function sumScope(scope) {
     const r = scope[i];
     if (r.type === 'total-divisi' || r.type === 'total' || r.type === 'divisi') { flush(); continue; }
     if (r.type === 'principal') {
-      const v = principalValueFor(scope, i);
-      target += v.target;
-      achievement += v.achievement;
-      pendingTarget = 0; pendingAchievement = 0; pending = 0;
+      if (hasValue(r.target) || hasValue(r.achievement)) {
+        // Principal bernilai = wakil grupnya: pakai nilainya, jangan dobel.
+        const v = principalValueFor(scope, i);
+        target += v.target;
+        achievement += v.achievement;
+        pendingTarget = 0; pendingAchievement = 0; pending = 0;
+      } else {
+        // Principal kosong tidak boleh "menelan" brand di atasnya.
+        flush();
+      }
       continue;
     }
     if (r.type === 'brand') {

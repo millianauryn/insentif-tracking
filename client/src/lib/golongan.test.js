@@ -22,12 +22,11 @@ const rows = [
 ];
 
 describe('principalValueFor', () => {
-  it('auto-sums brand rows above it (linked brands) when manual is empty', () => {
-    // P1 at index 1 → brand above B0 is standalone (5/5), but B0 belongs to P1 after revert? P1 sees B0 above.
-    expect(principalValueFor(rows, 1)).toEqual({ target: 5, achievement: 5 });
+  it('manual saja: principal kosong tidak mengambil brand di atasnya', () => {
+    expect(principalValueFor(rows, 1)).toEqual({ target: 0, achievement: 0 });
   });
 
-  it('uses manual values when filled (auto overridden)', () => {
+  it('memakai nilai manual yang diisi', () => {
     const withManual = [
       { type: 'brand', label: 'B0', target: 500, achievement: 400 },
       { type: 'principal', label: 'P', target: 999, achievement: 888 },
@@ -35,19 +34,17 @@ describe('principalValueFor', () => {
     expect(principalValueFor(withManual, 1)).toEqual({ target: 999, achievement: 888 });
   });
 
-  it('uses own manual values when it has no brand above', () => {
-    // P at index 0 → no brand above, own 999/999
+  it('tanpa brand di atas tetap memakai nilai sendiri', () => {
     expect(principalValueFor([{ type: 'principal', label: 'P', target: 999, achievement: 999 }], 0)).toEqual({ target: 999, achievement: 999 });
   });
 
-  it('sums linked brands above after a separator, per field override', () => {
+  it('brand di atas tidak menimpa nilai principal', () => {
     const linked = [
       { type: 'brand', label: 'B1', target: 200, achievement: 250 },
       { type: 'brand', label: 'B2', target: 30, achievement: 10 },
       { type: 'principal', label: 'P', target: '', achievement: 777 },
     ];
-    // auto target 230, manual achievement 777
-    expect(principalValueFor(linked, 2)).toEqual({ target: 230, achievement: 777 });
+    expect(principalValueFor(linked, 2)).toEqual({ target: 0, achievement: 777 });
   });
 });
 
@@ -74,12 +71,13 @@ describe('computeTotalFor', () => {
     expect(computeTotalFor(rows, 6)).toEqual({ target: 1234, achievement: 1264 });
   });
 
-  it('screenshot case: brand above principal auto-fills principal', () => {
+  it('principal kosong tidak menelan brand di atasnya saat menjumlah', () => {
     const shot = [
       { type: 'brand', label: 'ADEM SARI', target: 100000, achievement: 10000 },
       { type: 'principal', label: 'ENESIS', target: '', achievement: '' },
     ];
-    expect(principalValueFor(shot, 1)).toEqual({ target: 100000, achievement: 10000 });
+    expect(computeTotalFor(shot, 1)).toEqual({ target: 100000, achievement: 10000 });
+    expect(principalValueFor(shot, 1)).toEqual({ target: 0, achievement: 0 });
   });
 
   it('returns zeros for missing rows', () => {

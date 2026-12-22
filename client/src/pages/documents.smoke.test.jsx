@@ -45,14 +45,14 @@ describe('Documents render smoke', () => {
     expect(html).not.toContain('Wilayah (Kota)');
   });
 
-  it('pencapaian principal bisa diedit dengan placeholder auto dari brand', () => {
+  it('pencapaian principal manual, tanpa placeholder dari brand di atasnya', () => {
     const rows = [
       { id: 'b1', label: 'ANTIS', type: 'brand', isGroup: false, target: '100', achievement: '40' },
       { id: 'p1', label: 'ENESIS', type: 'principal', isGroup: true, target: '', achievement: '' },
     ];
     const html = renderToString(<Documents {...baseProps} golonganRows={rows} />);
     const input = html.match(/<input[^>]*aria-label="Tercapai persen principal 2"[^>]*>/)?.[0] ?? '';
-    expect(input).toContain('placeholder="40"');
+    expect(input).not.toContain('placeholder="40"');
     expect(input).not.toContain('readonly');
     expect(input).not.toContain('disabled');
   });
