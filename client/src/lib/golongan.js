@@ -105,7 +105,13 @@ export function computeGrandTotal(rows) {
 }
 
 // TOTAL OMZET tidak diisi manual: nilainya persentase capaian total golongan.
+// Baris TOTAL yang punya nilai (mis. hasil import Excel, ditimbang target Rp)
+// dipakai apa adanya; bila kosong, dihitung dari seluruh baris.
 export function omzetAchievement(rows) {
+  const totalRow = [...(rows || [])].reverse().find(
+    (r) => r.type === 'total' && r.achievement !== '' && r.achievement !== null && r.achievement !== undefined,
+  );
+  if (totalRow) return Number(totalRow.achievement) || 0;
   const grand = computeGrandTotal(rows);
   return grand.target > 0 ? (grand.achievement / grand.target) * 100 : 0;
 }

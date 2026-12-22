@@ -70,10 +70,10 @@ export function roundUp(value: number, decimals = 2): number {
   return Math.ceil((value - Number.EPSILON) * f) / f;
 }
 
-// Persen di file berupa pecahan (0.84). Nilai > 2 dianggap sudah persen.
+// Kolom % di file selalu pecahan (0.84 = 84%, 2.44 = 244%), jadi selalu
+// dikalikan 100. Jangan menebak dari besar nilai.
 function asPercent(value: number | null): number | null {
-  if (value === null) return null;
-  return Math.abs(value) <= 2 ? roundUp(value * 100) : roundUp(value);
+  return value === null ? null : roundUp(value * 100);
 }
 
 // Maksimal 2 desimal (pembulatan biasa) untuk nominal uang.

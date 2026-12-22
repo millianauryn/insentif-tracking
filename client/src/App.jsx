@@ -23,6 +23,14 @@ const INITIAL_SALES = {
   name: '', region: '', product: '', branch: 'Cabang Jakarta Selatan', divisi: '',
 };
 
+// Samakan label Excel dengan label aplikasi: '- ITEM / FAKTUR' = 'ITEM / FAKTOR'.
+const normalizeCriteriaLabel = (label) => String(label || '')
+  .toUpperCase()
+  .replace(/^[-\s]+/, '')
+  .replace(/\bFAKTUR\b/g, 'FAKTOR')
+  .replace(/\s+/g, ' ')
+  .trim();
+
 // Baris default: satu brand, TOTAL DIVISI, dan TOTAL sudah ada di bawah.
 const defaultGolonganRows = () => [
   { id: 'r-default-1', label: '', target: 100, achievement: '', type: 'brand', isGroup: false },
@@ -240,7 +248,9 @@ function App() {
         divisi: r.divisi || '',
         isGroup: !!r.is_group,
         type: r.type,
-        target: r.type === 'brand' ? 100 : (r.target ?? ''),
+        // Form memakai skala persen untuk semua baris; kolom Rp Excel tidak
+        // dicampur ke sini (target brand memang selalu 100%).
+        target: 100,
         // Tercapai hanya dari kolom %, tidak pernah dari angka Rp.
         achievement: r.percentage ?? '',
       })));
@@ -248,7 +258,7 @@ function App() {
     if (Array.isArray(parsed.criteria_rows) && parsed.criteria_rows.length) {
       setCriteriaRows((rows) => rows.map((row) => {
         const hit = parsed.criteria_rows.find(
-          (c) => String(c.label || '').trim().toUpperCase() === String(row.label || '').trim().toUpperCase(),
+          (c) => normalizeCriteriaLabel(c.label) === normalizeCriteriaLabel(row.label),
         );
         if (!hit) return row;
         return {

@@ -25,8 +25,8 @@ function sampleWorkbook(): ExcelJS.Workbook {
   ws.getCell('A11').value = 'PERMEN STATION RASA';
   ws.getCell('B11').value = 100;
   ws.getCell('C11').value = 40;
-  ws.getCell('D11').value = 0.4;
-  ws.getCell('E11').value = 'Gugur';
+  ws.getCell('D11').value = 2.4412; // pecahan > 2 tetap 244.12%, bukan 2.44
+  ws.getCell('E11').value = 'Tercapai';
   ws.getCell('A12').value = 'TOTAL PULAU BARU';
   ws.getCell('A12').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF92D050' } };
   ws.getCell('B12').value = 200;
@@ -81,6 +81,7 @@ describe('parseIncentiveWorkbook', () => {
     expect(types).toEqual(['divisi', 'principal', 'brand', 'brand', 'principal', 'total', 'total-divisi']);
     const brand = p.golongan_rows.find((r) => r.label === 'PERMEN TANGO');
     expect(brand).toMatchObject({ type: 'brand', target: 100, achievement: 120, percentage: 120, ket: 'Tercapai' });
+    expect(p.golongan_rows.find((r) => r.label === 'PERMEN STATION RASA')?.percentage).toBe(244.12);
 
     const ec = p.criteria_rows.find((r) => r.label === 'EFFECTIVE CALLS');
     expect(ec).toMatchObject({ target_value: 21, achievement_value: 21.08, percentage_value: 100.37, incentive_amount: 158076.92 });
