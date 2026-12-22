@@ -224,26 +224,20 @@ function App() {
       const divisionNames = new Set((adminData?.masterData?.divisions || []).map((d) => String(d.name).toLowerCase()));
       const kept = [];
       for (const r of parsed.golongan_rows) {
+        // Urutan tetap seperti file; hanya baris tanpa nilai yang dibuang.
         if (r.type === 'brand') {
-          // Hanya brand yang punya % tercapai positif; baris 0/kosong dibuang.
           if (r.percentage == null || r.percentage <= 0) continue;
         } else if (r.type === 'divisi') {
           if (!r.divisi || !divisionNames.has(String(r.divisi).toLowerCase())) continue;
+        } else if (r.type === 'principal') {
+          // Principal tanpa angka sendiri (hanya nama) dibuang.
+          if (r.target == null && r.achievement == null && r.percentage == null) continue;
         } else if (r.type === 'total' || r.type === 'total-divisi') {
           if (!Number(r.target) && !Number(r.achievement)) continue;
         }
         kept.push(r);
       }
-      // Principal tanpa brand di bawahnya tidak berguna.
-      const withBrands = kept.filter((r, i) => {
-        if (r.type !== 'principal') return true;
-        for (let j = i + 1; j < kept.length; j += 1) {
-          if (kept[j].type === 'brand') return true;
-          if (['principal', 'divisi', 'total', 'total-divisi'].includes(kept[j].type)) return false;
-        }
-        return false;
-      });
-      setGolonganRows(withBrands.map((r) => makeRow({
+      setGolonganRows(kept.map((r) => makeRow({
         label: r.label || '',
         divisi: r.divisi || '',
         isGroup: !!r.is_group,
