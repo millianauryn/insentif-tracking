@@ -217,10 +217,12 @@ function App() {
       const kept = [];
       for (const r of parsed.golongan_rows) {
         if (r.type === 'brand') {
-          // Nilai sendiri = % tercapai atau status KET; target Rp saja tidak cukup.
-          if (r.percentage == null && !r.ket) continue;
+          // Hanya brand yang punya % tercapai positif; baris 0/kosong dibuang.
+          if (r.percentage == null || r.percentage <= 0) continue;
         } else if (r.type === 'divisi') {
           if (!r.divisi || !divisionNames.has(String(r.divisi).toLowerCase())) continue;
+        } else if (r.type === 'total' || r.type === 'total-divisi') {
+          if (!Number(r.target) && !Number(r.achievement)) continue;
         }
         kept.push(r);
       }
@@ -239,8 +241,8 @@ function App() {
         isGroup: !!r.is_group,
         type: r.type,
         target: r.type === 'brand' ? 100 : (r.target ?? ''),
-        // Tercapai hanya dari kolom %; KET Gugur berarti 0, bukan angka Rp.
-        achievement: r.percentage ?? (r.ket ? 0 : ''),
+        // Tercapai hanya dari kolom %, tidak pernah dari angka Rp.
+        achievement: r.percentage ?? '',
       })));
     }
     if (Array.isArray(parsed.criteria_rows) && parsed.criteria_rows.length) {
