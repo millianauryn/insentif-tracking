@@ -571,8 +571,9 @@ input, select, textarea { font-size: 12.5px; min-height: 32px; }
 .matrix-table th:first-child, .matrix-table td:first-child { text-align: left; width: 1%; white-space: nowrap; }
 .matrix-table td:first-child { font-weight: 600; color: #2E3A36; }
 .matrix-cell { font-variant-numeric: tabular-nums; }
-.mark.ok { color: #1F6B50; font-weight: 700; }
-.mark.gugur { color: #B0BAB6; }
+/* Status matriks: tercapai hijau, gugur merah. Bentuk ikon tetap membedakan. */
+.mark.ok { color: #15803D; font-weight: 700; }
+.mark.gugur { color: #B42318; }
 .matrix-ok { color: #1F6B50; font-weight: 700; }
 .matrix-muted { color: var(--grey); }
 .matrix-total td { background: #F7FAF8; font-weight: 700; }
