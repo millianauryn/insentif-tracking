@@ -187,13 +187,12 @@ export default function AnalisaDokumen({ positions = [], masterData = {} }) {
   const [branchId, setBranchId] = useState(initialBranch);
   const [salesName, setSalesName] = useState(initialSales);
   const [metric, setMetric] = useState(savedFilters.metric === 'pct' ? 'pct' : 'nominal');
-  const [showAvg, setShowAvg] = useState(savedFilters.showAvg !== false);
   const [reloadKey, setReloadKey] = useState(0);
 
   // Simpan filter tiap berubah supaya tidak hilang saat pindah halaman.
   useEffect(() => {
-    saveChartFilters({ branchId, salesName, month, metric, showAvg });
-  }, [branchId, salesName, month, metric, showAvg]);
+    saveChartFilters({ branchId, salesName, month, metric });
+  }, [branchId, salesName, month, metric]);
 
   const resetChartFilters = () => {
     clearChartFilters();
@@ -201,7 +200,6 @@ export default function AnalisaDokumen({ positions = [], masterData = {} }) {
     setSalesName('');
     setMonth(null);
     setMetric('nominal');
-    setShowAvg(true);
   };
 
   const positionByName = useMemo(() => new Map((positions || []).map((p) => [p.name, p])), [positions]);
@@ -351,10 +349,6 @@ export default function AnalisaDokumen({ positions = [], masterData = {} }) {
             <ChevronRight size={14} aria-hidden="true" />
           </button>
         </div>
-        <label className="inline-flex cursor-pointer items-center gap-1.5 pb-1.5 text-[11.5px] font-semibold text-ink-600">
-          <input type="checkbox" checked={showAvg} onChange={(e) => setShowAvg(e.target.checked)} style={{ width: 14, height: 14, minHeight: 0, padding: 0 }} className="accent-[var(--primary)]" />
-          Rata-rata 2025
-        </label>
         <div className="seg pb-0.5" role="group" aria-label="Metrik grafik">
           {[['nominal', 'Nominal (Jt)'], ['pct', 'Capaian (%)']].map(([id, label]) => (
             <button key={id} type="button" className="seg-btn" aria-pressed={metric === id} onClick={() => setMetric(id)}>{label}</button>
@@ -421,12 +415,12 @@ export default function AnalisaDokumen({ positions = [], masterData = {} }) {
               <p className="mb-0.5 text-[10.5px] text-ink-500">Disambung dari Desember {year - 1} sampai Januari {year + 1}.</p>
               <Legend items={[
                 { label: `${year}`, color: '#047857' },
-                ...(showAvg && avg.value !== null ? [{ label: `Rata-rata ${year - 1}: ${shortMoney(avg.value)} (${avg.count} bln)`, color: '#D97706', dashed: true }] : []),
+                ...(avg.value !== null ? [{ label: `Rata-rata ${year - 1}: ${shortMoney(avg.value)} (${avg.count} bln)`, color: '#D97706', dashed: true }] : []),
               ]} />
               <LineChart
                 labels={CONTINUOUS_LABELS}
                 lines={[{ label: String(year), color: '#047857', values: continuous }]}
-                average={showAvg ? avg.value : null}
+                average={avg.value}
                 averageLabel={avg.value !== null ? `Rata-rata ${year - 1}: ${shortMoney(avg.value)} (${avg.count} bln)` : ''}
                 unit={unit}
                 showStartBand={has2025}
