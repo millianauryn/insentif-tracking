@@ -343,7 +343,10 @@ export default function AnalisaDokumen({ positions = [], masterData = {} }) {
           )}
           <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
             <section>
-              <h2 className="text-[12.5px] font-bold text-ink-900">Tren Omzet {year}</h2>
+              <h2 className="text-[12.5px] font-bold text-ink-900">
+                Tren Omzet {year}
+                <span className="ml-1 align-middle rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-slate-600">{metric === 'nominal' ? 'Juta Rp' : 'Persen (%)'}</span>
+              </h2>
               <p className="mb-0.5 text-[10.5px] text-ink-500">Disambung dari Desember {year - 1} sampai Januari {year + 1}.</p>
               <Legend items={[
                 { label: `${year}`, color: '#047857' },
@@ -362,7 +365,10 @@ export default function AnalisaDokumen({ positions = [], masterData = {} }) {
               />
             </section>
             <section>
-              <h2 className="text-[12.5px] font-bold text-ink-900">Apples to Apples</h2>
+              <h2 className="text-[12.5px] font-bold text-ink-900">
+                Apples to Apples
+                <span className="ml-1 align-middle rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-slate-600">{metric === 'nominal' ? 'Juta Rp' : 'Persen (%)'}</span>
+              </h2>
               <p className="mb-0.5 text-[10.5px] text-ink-500">Bulan yang sama, {year - 1} dibanding {year}.</p>
               <Legend items={[
                 { label: String(year), color: '#047857' },

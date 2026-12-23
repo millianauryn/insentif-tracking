@@ -47,6 +47,27 @@ const MATRIX_CRITERIA_ORDER = [
   'GOL YG GUGUR KURANG DARI 50%',
 ];
 
+// Sparkline mini tren 12 bulan; nilai null dilewati (bulan tanpa dokumen).
+function Sparkline({ values, width = 66, height = 16 }) {
+  const nums = (values || []).map((v) => (v === null || v === undefined ? null : Number(v)));
+  const max = Math.max(1, ...nums.filter((v) => v !== null && Number.isFinite(v)));
+  const step = width / Math.max(1, nums.length - 1);
+  const segments = [];
+  let cur = [];
+  nums.forEach((v, i) => {
+    if (v === null || !Number.isFinite(v)) { if (cur.length) segments.push(cur); cur = []; return; }
+    cur.push(`${(i * step).toFixed(1)},${(height - (v / max) * height).toFixed(1)}`);
+  });
+  if (cur.length) segments.push(cur);
+  return (
+    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} aria-hidden="true" className="shrink-0 text-[var(--primary)]">
+      {segments.map((seg, i) => (
+        <polyline key={i} points={seg.join(' ')} fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" strokeLinecap="round" />
+      ))}
+    </svg>
+  );
+}
+
 function EmptyState({ title, copy }) {
   return (
     <div className="empty-state">
@@ -318,9 +339,10 @@ export default function Dashboard({ documents = [], user, positions = [], master
     if (jabatanFilter !== 'all') q.set('jabatan', jabatanFilter);
     navigate(`/insetif?${q.toString()}`);
   };
-  // Drill kolom bulan ke grafik Analisa Dokumen untuk sales tersebut.
-  const drillToChart = (salesman, monthIdx) => {
-    const q = new URLSearchParams({ sales: salesman, month: String(monthIdx) });
+  // Drill ke grafik Analisa Dokumen untuk sales tersebut (opsional satu bulan).
+  const drillToChart = (salesman, monthIdx = null) => {
+    const q = new URLSearchParams({ sales: salesman });
+    if (monthIdx !== null) q.set('month', String(monthIdx));
     if (branchId) q.set('cabang', String(branchId));
     navigate(`/grafik?${q.toString()}`);
   };
@@ -460,7 +482,10 @@ export default function Dashboard({ documents = [], user, positions = [], master
           {totalOpen && (
             <div id="total-chart-panel" className="grid grid-cols-1 gap-4 px-3 pb-3 pt-1 xl:grid-cols-2">
               <div>
-                <h3 className="text-[11.5px] font-bold text-ink-900">Tren Total {yearNum}</h3>
+                <h3 className="text-[11.5px] font-bold text-ink-900">
+                  Tren Total {yearNum}
+                  <span className="ml-1 align-middle rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-slate-600">{totalMetric === 'nominal' ? 'Juta Rp' : 'Persen (%)'}</span>
+                </h3>
                 <Legend items={[
                   { label: String(yearNum), color: '#047857' },
                   ...(showAvg2025 && chartAvg.value !== null ? [{ label: `Rata-rata ${yearNum - 1}: ${shortMoney(chartAvg.value)} (${chartAvg.count} bln)`, color: '#D97706', dashed: true }] : []),
@@ -479,7 +504,10 @@ export default function Dashboard({ documents = [], user, positions = [], master
                 />
               </div>
               <div>
-                <h3 className="text-[11.5px] font-bold text-ink-900">Apples to Apples Total</h3>
+                <h3 className="text-[11.5px] font-bold text-ink-900">
+                  Apples to Apples Total
+                  <span className="ml-1 align-middle rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-slate-600">{totalMetric === 'nominal' ? 'Juta Rp' : 'Persen (%)'}</span>
+                </h3>
                 <Legend items={[
                   { label: String(yearNum), color: '#047857' },
                   ...(chartHas2025 ? [{ label: String(yearNum - 1), color: '#64748B', dashed: true }] : []),
@@ -531,9 +559,10 @@ export default function Dashboard({ documents = [], user, positions = [], master
                     const collapsed = collapsedPeople.has(personKey);
                     return (
                       <article key={person.name} className="matrix-block">
+                        <div className="flex items-center gap-1 pr-1.5">
                         <button
                           type="button"
-                          className="matrix-head matrix-head-btn"
+                          className="matrix-head matrix-head-btn min-w-0 flex-1"
                           aria-expanded={!collapsed}
                           title={collapsed ? 'Tampilkan matriks' : 'Sembunyikan matriks'}
                           onClick={() => setCollapsedPeople((prev) => {
@@ -556,8 +585,19 @@ export default function Dashboard({ documents = [], user, positions = [], master
                             );
                           })}
                           <span className="matrix-meta">{branchNameOf(person.docs[0])} · {person.docs.length} dokumen · Total insentif 1 tahun: {rp(person.docs.reduce((s, d) => s + Number(d.insentif_total || 0), 0))}</span>
+                          <Sparkline values={monthKeys.map((k) => (monthDoc.get(k) ? Number(monthDoc.get(k).insentif_total) || 0 : null))} />
                           <span className="matrix-head-chevron" style={{ transform: collapsed ? 'rotate(-90deg)' : 'rotate(0deg)' }} aria-hidden="true"><ChevronDown size={16} /></span>
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => drillToChart(person.name)}
+                          title={`Buka grafik ${person.name}`}
+                          aria-label={`Buka grafik ${person.name}`}
+                          className="shrink-0 rounded-md border border-[var(--line)] bg-white px-1.5 py-0.5 text-[10px] font-bold text-[var(--primary)] transition-colors hover:bg-[var(--primary-soft)]"
+                        >
+                          Grafik
+                        </button>
+                        </div>
                         {!collapsed && (
                         <div className="table-wrap">
                           <table className="data-table matrix-table" onMouseLeave={() => setHoverMonthCol(null)}>

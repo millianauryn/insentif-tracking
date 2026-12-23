@@ -273,6 +273,7 @@ function TopFilterBar({
   areaId, onArea,
   branchId, onBranch,
   divisionId, onDivision, divisionOptions,
+  principal, onPrincipal, principalOptions,
   areaOptions, branchOptions,
   spvId, onSpv, spvOptions,
   salesId, onSales, salesOptions,
@@ -310,6 +311,7 @@ function TopFilterBar({
   const spvLabel = labelOf(spvOptions, spvId, 'Semua SPV');
   const salesLabel = labelOf(salesOptions, salesId, 'Semua sales');
   const divisionLabel = labelOf(divisionOptions, divisionId, 'Semua divisi');
+  const principalLabel = principal || 'Semua principal';
 
   // Chip filter aktif: hanya tampil di layar lebar supaya toolbar tetap satu baris.
   const activeChips = [
@@ -318,10 +320,11 @@ function TopFilterBar({
     spvId && { key: 'spv', label: spvLabel, clear: () => { onSpv(''); onSales(''); } },
     salesId && { key: 'sales', label: salesLabel, clear: () => onSales('') },
     divisionId && { key: 'divisi', label: divisionLabel, clear: () => onDivision('') },
+    principal && { key: 'principal', label: principal, clear: () => onPrincipal('') },
     periodStart && { key: 'periode-awal', label: `Awal ${periodStart}`, clear: () => onPeriodStart('') },
     periodEnd && { key: 'periode-akhir', label: `Akhir ${periodEnd}`, clear: () => onPeriodEnd('') },
   ].filter(Boolean);
-  const activeCount = [areaId, branchId, divisionId, spvId, salesId, periodStart, periodEnd].filter(Boolean).length;
+  const activeCount = [areaId, branchId, divisionId, principal, spvId, salesId, periodStart, periodEnd].filter(Boolean).length;
 
   return (
     <div className="bg-white border border-[var(--line)] rounded-[var(--radius)] px-2 py-1 shadow-[var(--shadow)]">
@@ -440,6 +443,17 @@ function TopFilterBar({
                     options={comboOf(salesOptions.map((p) => ({ ...p, hint: p.sales_code || '' })), 'Semua sales')}
                     placeholder="Semua sales"
                     onChange={(_n, _p, opt) => onSales(String(opt?.data?.id ?? ''))}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="top-principal" className="block text-[11.5px] font-medium text-[var(--ink-2)] mb-1">Principal</label>
+                  <ComboSelect
+                    id="top-principal"
+                    displayValue={principalLabel}
+                    value={principalLabel}
+                    options={[{ value: 'Semua principal', data: { name: '' } }, ...(principalOptions || []).map((p) => ({ value: p.name, data: p }))]}
+                    placeholder="Semua principal"
+                    onChange={(_n, _p, opt) => onPrincipal(String(opt?.data?.name ?? ''))}
                   />
                 </div>
                 <div>
@@ -646,6 +660,7 @@ export default function Insetif({
   const [areaId, setAreaId] = useState(savedFilters.areaId || '');
   const [branchId, setBranchId] = useState(cabangParam || savedFilters.branchId || '');
   const [divisionId, setDivisionId] = useState(savedFilters.divisionId || '');
+  const [principalFilter, setPrincipalFilter] = useState(savedFilters.principalFilter || '');
   const [spvId, setSpvId] = useState(savedFilters.spvId || '');
   const [salesId, setSalesId] = useState(savedFilters.salesId || '');
   const [periodStart, setPeriodStart] = useState(periodeParam ? (fromApiPeriod(periodeParam) || '') : (savedFilters.periodStart || ''));
@@ -672,8 +687,8 @@ export default function Insetif({
 
   // Simpan filter tiap berubah agar tidak hilang saat halaman lain dibuka.
   useEffect(() => {
-    saveFilters({ search, areaId, branchId, divisionId, spvId, salesId, periodStart, periodEnd });
-  }, [search, areaId, branchId, divisionId, spvId, salesId, periodStart, periodEnd]);
+    saveFilters({ search, areaId, branchId, divisionId, principalFilter, spvId, salesId, periodStart, periodEnd });
+  }, [search, areaId, branchId, divisionId, principalFilter, spvId, salesId, periodStart, periodEnd]);
 
   // Initialize filters from URL params
   useEffect(() => {
@@ -793,6 +808,11 @@ export default function Insetif({
         || (name && String(d.divisi || '').toLowerCase() === name.toLowerCase())
       ));
     }
+    if (principalFilter) {
+      const key = String(principalFilter).toLowerCase();
+      rows = rows.filter((d) => String(d.principal_names || '')
+        .toLowerCase().split(',').map((s) => s.trim()).includes(key));
+    }
     if (salesId) {
       const s = positions.find((p) => p.id === Number(salesId));
       if (s) rows = rows.filter((d) => d.salesman === s.name || d.salesman_position_id === s.id);
@@ -808,7 +828,7 @@ export default function Insetif({
       );
     }
     return sortDocsByHierarchy(rows, positions, positionByName);
-  }, [documents, positions, positionByName, branches, areaId, branchId, divisionId, divisionNameById, salesId, spvId, startApi, endApi, hasPeriod, search]);
+  }, [documents, positions, positionByName, branches, areaId, branchId, divisionId, divisionNameById, principalFilter, salesId, spvId, startApi, endApi, hasPeriod, search]);
 
   // Reset to page 1 on filter change
   useEffect(() => { setPage(1); }, [search, areaId, branchId, divisionId, spvId, salesId, periodStart, periodEnd]);
@@ -841,7 +861,7 @@ export default function Insetif({
 
   const resetFilters = useCallback(() => {
     clearSavedFilters();
-    setSearch(''); setAreaId(''); setBranchId(''); setDivisionId(''); setSpvId(''); setSalesId('');
+    setSearch(''); setAreaId(''); setBranchId(''); setDivisionId(''); setPrincipalFilter(''); setSpvId(''); setSalesId('');
     setPeriodStart(''); setPeriodEnd('');
     setDetailClosed(true);
     setActiveDocId(null);
@@ -1070,6 +1090,7 @@ export default function Insetif({
               areaId={areaId} onArea={setAreaId}
               branchId={branchId} onBranch={setBranchId}
               divisionId={divisionId} onDivision={setDivisionId} divisionOptions={divisionOptions}
+              principal={principalFilter} onPrincipal={setPrincipalFilter} principalOptions={masterData.principals || []}
               areaOptions={areaOptions} branchOptions={branchOptions}
               spvId={spvId} onSpv={setSpvId} spvOptions={spvOptions}
               salesId={salesId} onSales={setSalesId} salesOptions={salesOptions}
@@ -1361,6 +1382,7 @@ export default function Insetif({
               areaId={areaId} onArea={setAreaId}
               branchId={branchId} onBranch={setBranchId}
               divisionId={divisionId} onDivision={setDivisionId} divisionOptions={divisionOptions}
+              principal={principalFilter} onPrincipal={setPrincipalFilter} principalOptions={masterData.principals || []}
               areaOptions={areaOptions} branchOptions={branchOptions}
               spvId={spvId} onSpv={setSpvId} spvOptions={spvOptions}
               salesId={salesId} onSales={setSalesId} salesOptions={salesOptions}
