@@ -37,8 +37,9 @@ services:
       NODE_ENV: production
       PORT: 3012
       DATABASE_URL: mysql://insetive:${MARIADB_PASSWORD:?MARIADB_PASSWORD wajib diisi di .env}@mariadb:3306/insetive
-      # HTTP lokal: cookie tidak boleh Secure. Set true bila di belakang HTTPS.
-      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      # Tanpa nilai bawaan: production default AMAN (Secure). Isi false hanya
+      # untuk akses HTTP lokal, true bila di belakang HTTPS.
+      COOKIE_SECURE: ${COOKIE_SECURE:-}
       SUPERADMIN_USERNAME: ${SUPERADMIN_USERNAME:-admin}
       # Tanpa nilai bawaan: wajib diisi di .env sebelum superadmin pertama dibuat.
       SUPERADMIN_PASSWORD: ${SUPERADMIN_PASSWORD:?SUPERADMIN_PASSWORD wajib diisi di .env}

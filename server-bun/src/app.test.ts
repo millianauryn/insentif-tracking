@@ -336,6 +336,30 @@ describe('server Bun + Elysia + MariaDB', () => {
     expect(denied.status).toBe(403);
   });
 
+  it('superadmin terakhir tidak bisa diturunkan atau dinonaktifkan', async () => {
+    const patch = (payload: object) => authed('/api/users/1', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json', 'x-csrf-token': csrf },
+      body: JSON.stringify(payload),
+    });
+    expect((await patch({ role: 'officer' })).status).toBe(403);
+    expect((await patch({ active: false })).status).toBe(403);
+  });
+
+  it('cookie Secure default aman di production', async () => {
+    const { isCookieSecure } = await import('./auth.ts');
+    const prevNode = process.env.NODE_ENV;
+    const prevCookie = process.env.COOKIE_SECURE;
+    process.env.NODE_ENV = 'production';
+    delete process.env.COOKIE_SECURE;
+    expect(isCookieSecure()).toBe(true); // HTTPS default, tidak diam-diam insecure
+    process.env.COOKIE_SECURE = 'false';
+    expect(isCookieSecure()).toBe(false); // bisa dimatikan eksplisit untuk HTTP lokal
+    process.env.NODE_ENV = prevNode;
+    if (prevCookie === undefined) delete process.env.COOKIE_SECURE;
+    else process.env.COOKIE_SECURE = prevCookie;
+  });
+
   it('dev-login menyertakan page_access', async () => {
     const res = await call('/api/auth/dev-login', {
       method: 'POST',
