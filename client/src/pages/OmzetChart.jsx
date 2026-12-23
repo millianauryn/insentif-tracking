@@ -53,7 +53,8 @@ export function LineChart({
     .filter((v) => v !== null && v !== undefined && Number.isFinite(Number(v)))
     .map(Number);
   if (average !== null) all.push(Number(average));
-  const { top, ticks } = niceTicks(Math.max(1, ...all), 4);
+  // Lebih banyak garis bantu supaya skala tegak lebih detail.
+  const { top, ticks } = niceTicks(Math.max(1, ...all), 8);
   const n = labels.length;
   const x = (i) => P.l + (i * (W - P.l - P.r)) / Math.max(1, n - 1);
   const y = (v) => P.t + (H - P.t - P.b) * (1 - (Number(v) || 0) / top);
