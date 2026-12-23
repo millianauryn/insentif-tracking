@@ -344,8 +344,8 @@ function TopFilterBar({
 
         {/* Chip filter aktif (bonus): hanya di layar lebar agar bar tetap satu baris */}
         {activeChips.length > 0 && (
-          <div className="hidden 2xl:flex min-w-0 max-w-[38%] items-center gap-1 overflow-hidden" aria-label="Filter aktif">
-            {activeChips.map((c) => (
+          <div className="hidden lg:flex min-w-0 max-w-[40%] items-center gap-1 overflow-hidden" aria-label="Filter aktif">
+            {activeChips.slice(0, 3).map((c) => (
               <span key={c.key} className="inline-flex h-6 min-w-0 max-w-[170px] items-center gap-1 rounded-full border border-[var(--line)] bg-[var(--primary-soft)] pl-2 pr-1 text-[11px] font-medium text-[var(--primary)]">
                 <span className="truncate">{c.label}</span>
                 <button type="button" onClick={c.clear} aria-label={`Hapus filter ${c.key}`} className="shrink-0 rounded-full p-0.5 hover:bg-white/80">
@@ -353,6 +353,14 @@ function TopFilterBar({
                 </button>
               </span>
             ))}
+            {activeChips.length > 3 && (
+              <span
+                className="shrink-0 rounded-full border border-[var(--line)] bg-white px-1.5 py-0.5 text-[10px] font-bold text-[var(--ink-3)]"
+                title={activeChips.slice(3).map((c) => c.label).join(', ')}
+              >
+                +{activeChips.length - 3}
+              </span>
+            )}
           </div>
         )}
 
@@ -614,6 +622,9 @@ export default function Insetif({
   const navigate = useNavigate();
   const nameParam = searchParams.get('name') || '';
   const openDocParam = searchParams.get('openDoc') || '';
+  // Drill-down dari Dashboard membawa cabang dan periode lewat URL.
+  const periodeParam = searchParams.get('periode') || '';
+  const cabangParam = searchParams.get('cabang') || '';
   // Asal drill-down dibawa lewat URL supaya tahan refresh:
   // origin=dashboard (dari Grafik Total) atau origin=analisa (dari grafik sales).
   const originParam = searchParams.get('origin');
@@ -633,12 +644,12 @@ export default function Insetif({
   const [savedFilters] = useState(loadSavedFilters);
   const [search, setSearch] = useState(savedFilters.search || nameParam);
   const [areaId, setAreaId] = useState(savedFilters.areaId || '');
-  const [branchId, setBranchId] = useState(savedFilters.branchId || '');
+  const [branchId, setBranchId] = useState(cabangParam || savedFilters.branchId || '');
   const [divisionId, setDivisionId] = useState(savedFilters.divisionId || '');
   const [spvId, setSpvId] = useState(savedFilters.spvId || '');
   const [salesId, setSalesId] = useState(savedFilters.salesId || '');
-  const [periodStart, setPeriodStart] = useState(savedFilters.periodStart || '');
-  const [periodEnd, setPeriodEnd] = useState(savedFilters.periodEnd || '');
+  const [periodStart, setPeriodStart] = useState(periodeParam ? (fromApiPeriod(periodeParam) || '') : (savedFilters.periodStart || ''));
+  const [periodEnd, setPeriodEnd] = useState(periodeParam ? (fromApiPeriod(periodeParam) || '') : (savedFilters.periodEnd || ''));
 
   // UI states
   const [page, setPage] = useState(1);
@@ -1023,7 +1034,6 @@ export default function Insetif({
                 </p>
               </div>
               <div className="flex items-center gap-2 flex-shrink-0">
-                {backButton()}
                 <Button
                   variant="outline"
                   size="sm"
@@ -1219,6 +1229,7 @@ export default function Insetif({
                         )}
                       </p>
                     </div>
+                    <div className="ml-2 shrink-0">{backButton()}</div>
                   </header>
 
                   {/* Document Preview */}
@@ -1310,7 +1321,6 @@ export default function Insetif({
               </p>
             </div>
             <div className="flex flex-wrap gap-2 w-full">
-              {backButton('flex-1 justify-center')}
               <Button
                 variant="outline"
                 size="sm"
@@ -1541,6 +1551,7 @@ export default function Insetif({
                       )}
                     </p>
                   </div>
+                  <div className="ml-2 shrink-0">{backButton()}</div>
                 </header>
 
                 <section className="border-t border-[var(--line)] pt-4 mt-5" aria-labelledby="detailInfoTitleMobile">

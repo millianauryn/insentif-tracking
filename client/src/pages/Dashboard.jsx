@@ -9,6 +9,12 @@ import { branchRegionIds, cityOf } from '../lib/orgTree';
 import { docMatchesYear } from '../lib/docFilters';
 import { apiMonthsInRange } from '../lib/period';
 import { fmtNum } from '../lib/format';
+// Komponen grafik dipakai bersama dengan halaman Analisa Dokumen.
+import { LineChart, Legend } from './OmzetChart';
+import {
+  CONTINUOUS_LABELS, MONTHS_SHORT, averageOf, continuousSeries, hasAny,
+  monthlyCapaian, monthlyTotals, shortMoney, yearSeries,
+} from '../lib/omzetSeries';
 import { divisiColor } from '../lib/divisiColor';
 import { canCreateDocument } from '../access';
 
@@ -66,6 +72,9 @@ export default function Dashboard({ documents = [], user, positions = [], master
   const [detailById, setDetailById] = useState(() => new Map());
   const [hoverMonthCol, setHoverMonthCol] = useState(null);
   const [collapsedPeople, setCollapsedPeople] = useState(() => new Set());
+  const [totalOpen, setTotalOpen] = useState(true);
+  const [totalMetric, setTotalMetric] = useState('nominal');
+  const [showAvg2025, setShowAvg2025] = useState(true);
   const navigate = useNavigate();
 
   const yearOptions = useMemo(() => {
@@ -276,6 +285,47 @@ export default function Dashboard({ documents = [], user, positions = [], master
   const matrixDocCell = (doc, monthLabel, content) => matrixCellBtn(monthLabel, content, () => selectMatrixDoc(doc));
   const matrixEmptyCell = (monthLabel, content) => matrixCellBtn(monthLabel, content, selectEmptyMonth, 'belum ada dokumen');
 
+  // Panel Grafik Total: mengikuti seluruh filter Dashboard.
+  const yearNum = Number(year) || new Date().getFullYear();
+  const chartMonthly = useMemo(
+    () => (totalMetric === 'nominal' ? monthlyTotals(filteredDocs, detailById) : monthlyCapaian(filteredDocs, detailById)),
+    [filteredDocs, detailById, totalMetric],
+  );
+  const chartThisYear = useMemo(() => yearSeries(chartMonthly, yearNum), [chartMonthly, yearNum]);
+  const chartLastYear = useMemo(() => yearSeries(chartMonthly, yearNum - 1), [chartMonthly, yearNum]);
+  const chartHas2025 = useMemo(() => hasAny(chartLastYear), [chartLastYear]);
+  const chartAvg = useMemo(() => averageOf(chartLastYear), [chartLastYear]);
+  const chartContinuous = useMemo(
+    () => (chartHas2025 ? continuousSeries(chartMonthly, yearNum) : [null, ...yearSeries(chartMonthly, yearNum), null]),
+    [chartMonthly, yearNum, chartHas2025],
+  );
+  // X/Y tim aktif per bulan untuk tooltip.
+  const teamTips = useMemo(() => {
+    const totalTeams = new Set(filteredDocs.map((d) => d.salesman)).size;
+    const perMonth = Array.from({ length: 12 }, (_, i) => {
+      const key = `${yearNum}-${String(i + 1).padStart(2, '0')}`;
+      const active = new Set(filteredDocs.filter((d) => String(d.period || '').slice(0, 7) === key).map((d) => d.salesman)).size;
+      return totalTeams ? `${active}/${totalTeams} tim aktif` : '';
+    });
+    return { chart2: perMonth, chart1: [null, ...perMonth, null] };
+  }, [filteredDocs, yearNum]);
+  const scopeSubtitle = `${branchId ? (branchById.get(Number(branchId))?.name || 'Cabang') : 'Seluruh cabang'} · ${divisiFilter.length ? divisiFilter.join(', ') : 'Semua divisi'} · ${jabatanFilter === 'all' ? 'Semua jabatan' : jabatanFilter}`;
+  // Prioritas 1 drill-down: buka Dokumen Tersimpan dengan filter asal Dashboard.
+  const drillToDocs = (monthIdx) => {
+    const q = new URLSearchParams({ origin: 'dashboard', periode: `${yearNum}-${String(monthIdx + 1).padStart(2, '0')}` });
+    if (branchId) q.set('cabang', String(branchId));
+    if (divisiFilter.length) q.set('divisi', divisiFilter.join(','));
+    if (jabatanFilter !== 'all') q.set('jabatan', jabatanFilter);
+    navigate(`/insetif?${q.toString()}`);
+  };
+  // Drill kolom bulan ke grafik Analisa Dokumen untuk sales tersebut.
+  const drillToChart = (salesman, monthIdx) => {
+    const q = new URLSearchParams({ sales: salesman, month: String(monthIdx) });
+    if (branchId) q.set('cabang', String(branchId));
+    navigate(`/grafik?${q.toString()}`);
+  };
+  const chartUnit = totalMetric === 'nominal' ? 'money' : 'pct';
+
   const canCreateDoc = canCreateDocument(user);
 
   return (
@@ -370,6 +420,87 @@ export default function Dashboard({ documents = [], user, positions = [], master
           })}
         </div>
 
+        {/* Panel Grafik Total Seluruh Sales: ikut filter, bisa dilipat. */}
+        <section className="mb-3 rounded-xl border border-slate-200 bg-white shadow-sm" aria-label="Grafik Total Seluruh Sales">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <button
+                type="button"
+                aria-expanded={totalOpen}
+                aria-controls="total-chart-panel"
+                onClick={() => setTotalOpen((v) => !v)}
+                className="inline-flex items-center gap-1 text-[12.5px] font-bold text-ink-900"
+              >
+                <ChevronDown size={14} aria-hidden="true" style={{ transform: totalOpen ? 'none' : 'rotate(-90deg)', transition: 'transform .15s' }} />
+                Grafik Total Seluruh Sales
+              </button>
+              {totalOpen && <span className="hidden truncate text-[10.5px] text-ink-400 md:inline">{scopeSubtitle} · {matrixPeople.length} tim · {filteredDocs.length} dokumen</span>}
+            </div>
+            {totalOpen && (
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-semibold text-ink-600">
+                  <input type="checkbox" checked={showAvg2025} onChange={(e) => setShowAvg2025(e.target.checked)} style={{ width: 14, height: 14, minHeight: 0, padding: 0 }} className="accent-[var(--primary)]" />
+                  Rata-rata 2025
+                </label>
+                <div className="seg" role="group" aria-label="Metrik grafik total">
+                  {[['nominal', 'Nominal (Jt)'], ['pct', 'Capaian (%)']].map(([id, label]) => (
+                    <button key={id} type="button" className="seg-btn" aria-pressed={totalMetric === id} onClick={() => setTotalMetric(id)}>{label}</button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => setTotalOpen((v) => !v)}
+            className="w-full border-t border-slate-100 px-3 py-1 text-left text-[10.5px] font-semibold text-emerald-700 hover:bg-emerald-50/50"
+          >
+            {totalOpen ? 'Tutup grafik' : 'Buka grafik'}
+          </button>
+          {totalOpen && (
+            <div id="total-chart-panel" className="grid grid-cols-1 gap-4 px-3 pb-3 pt-1 xl:grid-cols-2">
+              <div>
+                <h3 className="text-[11.5px] font-bold text-ink-900">Tren Total {yearNum}</h3>
+                <Legend items={[
+                  { label: String(yearNum), color: '#047857' },
+                  ...(showAvg2025 && chartAvg.value !== null ? [{ label: `Rata-rata ${yearNum - 1}: ${shortMoney(chartAvg.value)} (${chartAvg.count} bln)`, color: '#D97706', dashed: true }] : []),
+                ]} />
+                <LineChart
+                  labels={CONTINUOUS_LABELS}
+                  lines={[{ label: 'Total', color: '#047857', values: chartContinuous }]}
+                  average={showAvg2025 ? chartAvg.value : null}
+                  averageLabel={chartAvg.value !== null ? `Rata-rata ${yearNum - 1}: ${shortMoney(chartAvg.value)}` : ''}
+                  unit={chartUnit}
+                  height={220}
+                  showStartBand={chartHas2025}
+                  extraTips={teamTips.chart1}
+                  onPointClick={(i) => { if (i >= 1 && i <= 12) drillToDocs(i - 1); }}
+                  ariaLabel={`Tren total omzet seluruh sales ${yearNum}, klik titik bulan untuk membuka arsip`}
+                />
+              </div>
+              <div>
+                <h3 className="text-[11.5px] font-bold text-ink-900">Apples to Apples Total</h3>
+                <Legend items={[
+                  { label: String(yearNum), color: '#047857' },
+                  ...(chartHas2025 ? [{ label: String(yearNum - 1), color: '#64748B', dashed: true }] : []),
+                ]} />
+                <LineChart
+                  labels={MONTHS_SHORT}
+                  lines={[
+                    { label: String(yearNum), color: '#047857', values: chartThisYear, area: true },
+                    ...(chartHas2025 ? [{ label: String(yearNum - 1), color: '#64748B', values: chartLastYear, dashed: true }] : []),
+                  ]}
+                  unit={chartUnit}
+                  height={220}
+                  extraTips={teamTips.chart2}
+                  onPointClick={drillToDocs}
+                  ariaLabel={`Perbandingan total omzet bulanan ${yearNum - 1} dan ${yearNum}`}
+                />
+              </div>
+            </div>
+          )}
+        </section>
+
         <div>
             <div className="matrix-toolbar">
               <p className="matrix-note">Ringkasan capaian per sales, per bulan · tahun {year}</p>
@@ -433,10 +564,11 @@ export default function Dashboard({ documents = [], user, positions = [], master
                             <thead>
                               <tr>
                                 <th>Kriteria</th>
-                                {MONTH_LABELS.map((m, mi) => {
-                                  const doc = monthDoc.get(monthKeys[mi]);
-                                  return <th key={m} className={`has-doc${hoverMonthCol === `${person.name}|${mi}` ? ' col-hover' : ''}`} onMouseEnter={() => setHoverMonthCol(`${person.name}|${mi}`)}>{doc ? matrixDocCell(doc, m, m) : matrixEmptyCell(m, m)}</th>;
-                                })}
+                                {MONTH_LABELS.map((m, mi) => (
+                                  <th key={m} className={`has-doc${hoverMonthCol === `${person.name}|${mi}` ? ' col-hover' : ''}`} onMouseEnter={() => setHoverMonthCol(`${person.name}|${mi}`)}>
+                                    <button type="button" className="matrix-cell-btn" title={`Grafik ${m} ${year}`} aria-label={`Buka grafik ${m} ${year} untuk ${person.name}`} onClick={() => drillToChart(person.name, mi)}>{m}</button>
+                                  </th>
+                                ))}
                               </tr>
                             </thead>
                             <tbody>
@@ -445,7 +577,7 @@ export default function Dashboard({ documents = [], user, positions = [], master
                                   <td title={label}>{CRITERIA_SHORT[label] || label}</td>
                                   {monthKeys.map((mk, mi) => {
                                     const doc = monthDoc.get(mk);
-                                    return <td key={mk} className={`matrix-cell has-doc${hoverMonthCol === `${person.name}|${mi}` ? ' col-hover' : ''}`} onMouseEnter={() => setHoverMonthCol(`${person.name}|${mi}`)}>{doc ? matrixDocCell(doc, MONTH_LABELS[mi], matrixCell(doc, label)) : matrixEmptyCell(MONTH_LABELS[mi], formatMode === 'check' ? gugurMark() : '')}</td>;
+                                    return <td key={mk} className={`matrix-cell has-doc${hoverMonthCol === `${person.name}|${mi}` ? ' col-hover' : ''}`} onMouseEnter={() => setHoverMonthCol(`${person.name}|${mi}`)}>{doc ? matrixDocCell(doc, MONTH_LABELS[mi], matrixCell(doc, label)) : matrixEmptyCell(MONTH_LABELS[mi], <span className="matrix-muted" aria-label="belum ada dokumen">–</span>)}</td>;
                                   })}
                                 </tr>
                               ))}
@@ -453,7 +585,7 @@ export default function Dashboard({ documents = [], user, positions = [], master
                                 <td>Insentif yang didapat</td>
                                 {monthKeys.map((mk, mi) => {
                                   const doc = monthDoc.get(mk);
-                                  return <td key={mk} className={`matrix-cell num has-doc${hoverMonthCol === `${person.name}|${mi}` ? ' col-hover' : ''}`} onMouseEnter={() => setHoverMonthCol(`${person.name}|${mi}`)}>{doc ? matrixDocCell(doc, MONTH_LABELS[mi], rp(doc.insentif_total)) : matrixEmptyCell(MONTH_LABELS[mi], rp(0))}</td>;
+                                  return <td key={mk} className={`matrix-cell num has-doc${hoverMonthCol === `${person.name}|${mi}` ? ' col-hover' : ''}`} onMouseEnter={() => setHoverMonthCol(`${person.name}|${mi}`)}>{doc ? matrixDocCell(doc, MONTH_LABELS[mi], rp(doc.insentif_total)) : matrixEmptyCell(MONTH_LABELS[mi], <span className="matrix-muted" aria-label="belum ada dokumen">–</span>)}</td>;
                                 })}
                               </tr>
                             </tbody>

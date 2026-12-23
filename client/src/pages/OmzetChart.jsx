@@ -121,7 +121,7 @@ export function LineChart({
   );
 }
 
-function Legend({ items }) {
+export function Legend({ items }) {
   return (
     <div className="mb-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-[10.5px] text-ink-500">
       {items.map((it) => (
