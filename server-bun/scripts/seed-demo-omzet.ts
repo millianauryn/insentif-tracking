@@ -67,6 +67,25 @@ for (const [si, name] of sales.entries()) {
   console.log(`${name}: +${created} dokumen baru`);
 }
 
+// Pass kedua: samakan TOTAL OMZET semua dokumen demo dengan tren naik
+// (bulan makin besar, dan 2026 lebih tinggi dari 2025) supaya growth terlihat.
+for (const [si, name] of sales.entries()) {
+  for (const year of YEARS) {
+    for (let m = 1; m <= 12; m += 1) {
+      const period = `${year}-${String(m).padStart(2, '0')}`;
+      const omzet = 400_000_000 + m * 45_000_000 + si * 25_000_000 + (year - 2025) * 60_000_000;
+      const target = 1_000_000_000;
+      await conn.query(
+        `UPDATE document_criteria_rows c
+         JOIN incentive_documents d ON d.id = c.document_id
+         SET c.target_value = ?, c.achievement_value = ?, c.percentage = ?, c.status = ?
+         WHERE d.salesman = ? AND d.period = ? AND d.doc_kind = 'sales' AND c.label = 'TOTAL OMZET'`,
+        [target, omzet, (omzet / target) * 100, omzet >= target ? 'Tercapai' : 'Gugur', name, period],
+      );
+    }
+  }
+}
+
 const [counts] = await conn.query(
   `SELECT salesman,
           SUM(period LIKE '2025-%') AS y2025,
