@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
-import { Routes, Route, Navigate, useNavigate } from 'react-router-dom';
+import { Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from './context/AuthContext';
 import { useToast } from './components/Toast';
 import Layout from './components/Layout';
@@ -38,6 +38,12 @@ const defaultGolonganRows = () => [
   { id: 'r-default-2', label: 'TOTAL DIVISI', target: '', achievement: '', type: 'total-divisi', isGroup: true, divisi: '' },
   { id: 'r-default-3', label: 'TOTAL', target: '', achievement: '', type: 'total', isGroup: true },
 ];
+
+// Redirect ke URL baru sambil membawa query string (bookmark/refresh tetap benar).
+function RedirectWithQuery({ to }) {
+  const location = useLocation();
+  return <Navigate to={`${to}${location.search}`} replace />;
+}
 
 function App() {
   const { user, loading: authLoading, logout } = useAuth();
@@ -382,7 +388,10 @@ function App() {
           </Layout>
         ) : <Navigate to="/login" replace={true} />}
       />
-      <Route path="/insetif" element={user ? (
+      {/* URL lama tetap hidup: redirect sambil membawa query string. */}
+      <Route path="/insetif" element={<RedirectWithQuery to="/analisa/dokumen-tersimpan" />} />
+      <Route path="/grafik" element={<RedirectWithQuery to="/analisa/grafik-omzet" />} />
+      <Route path="/analisa/dokumen-tersimpan" element={user ? (
         <Layout title={null} breadcrumb={['Dokumen Tersimpan']}>
           <Suspense fallback={<div role="status">Memuat…</div>}>
             <Insetif
@@ -398,8 +407,8 @@ function App() {
         </Layout>
       ) : <Navigate to="/login" replace={true} />}
       />
-      <Route path="/grafik" element={user ? (
-        <Layout title="Analisa Dokumen" breadcrumb={['Analisa Dokumen']}>
+      <Route path="/analisa/grafik-omzet" element={user ? (
+        <Layout title="Grafik Omzet" breadcrumb={['Grafik Omzet']}>
           <Suspense fallback={<div role="status">Memuat…</div>}>
             <OmzetChart positions={positions} masterData={adminData?.masterData} />
           </Suspense>

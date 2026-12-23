@@ -1,9 +1,9 @@
 // Aturan akses halaman di client; server tetap penjaga sebenarnya.
 export const PAGE_ORDER = [
   { key: 'dashboard', path: '/dashboard' },
-  { key: 'insetif', path: '/insetif' },
-  // Grafik Omzet = tampilan baca data yang sama dengan Analisa Dokumen.
-  { key: 'insetif', path: '/grafik' },
+  // Dua halaman Analisa Dokumen: grafik dan daftar dokumen.
+  { key: 'insetif', path: '/analisa/grafik-omzet' },
+  { key: 'insetif', path: '/analisa/dokumen-tersimpan' },
   { key: 'documents_sales', path: '/documents/sales' },
   { key: 'documents_spv', path: '/documents/spv' },
   { key: 'documents_bm', path: '/documents/bm' },

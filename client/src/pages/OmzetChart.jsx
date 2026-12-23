@@ -141,15 +141,28 @@ export default function AnalisaDokumen({ positions = [], masterData = {} }) {
   const year = new Date().getFullYear();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const rawMonth = searchParams.get('month');
+  // URL: ?cabang=ALL|<id|nama>&sales=ALL|<id|nama>&bulan=<0..11>
+  const rawMonth = searchParams.get('bulan') ?? searchParams.get('month');
   const monthParam = rawMonth === null ? NaN : Number(rawMonth);
+  const cabangParam = searchParams.get('cabang') || '';
+  const salesParam = searchParams.get('sales') || '';
+  const initialBranch = (() => {
+    if (!cabangParam || cabangParam === 'ALL') return '';
+    const b = (masterData.branches || []).find((x) => String(x.id) === cabangParam || String(x.name).toLowerCase() === cabangParam.toLowerCase());
+    return b ? String(b.id) : '';
+  })();
+  const initialSales = (() => {
+    if (!salesParam || salesParam === 'ALL') return '';
+    const pos = (positions || []).find((p) => String(p.id) === salesParam);
+    return pos ? pos.name : salesParam;
+  })();
   const [month, setMonth] = useState(Number.isInteger(monthParam) && monthParam >= 0 && monthParam <= 11 ? monthParam : null);
   const [docs, setDocs] = useState([]);
   const [detailById, setDetailById] = useState(() => new Map());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [branchId, setBranchId] = useState(searchParams.get('cabang') || '');
-  const [salesName, setSalesName] = useState(searchParams.get('sales') || '');
+  const [branchId, setBranchId] = useState(initialBranch);
+  const [salesName, setSalesName] = useState(initialSales);
   const [metric, setMetric] = useState('nominal');
   const [showAvg, setShowAvg] = useState(true);
   const [reloadKey, setReloadKey] = useState(0);
@@ -185,18 +198,17 @@ export default function AnalisaDokumen({ positions = [], masterData = {} }) {
   }, [year, reloadKey]);
 
   const branchOf = (doc) => positionBranchId(docPosition(doc, positions, positionByName), positions);
+  // Mendukung Gabungan: "Semua cabang" dan "Semua sales".
   const branchOptions = useMemo(
-    () => (masterData.branches || []).filter((b) => b.is_active !== 0 && b.active !== 0).map((b) => ({ value: b.name, hint: b.city || '', data: b })),
+    () => [
+      { value: 'Semua cabang', data: { id: '' } },
+      ...(masterData.branches || []).filter((b) => b.is_active !== 0 && b.active !== 0).map((b) => ({ value: b.name, hint: b.city || '', data: b })),
+    ],
     [masterData.branches],
   );
 
-  // Selalu tepat 1 cabang aktif.
-  useEffect(() => {
-    if (!branchId && branchOptions.length) setBranchId(String(branchOptions[0].data.id));
-  }, [branchOptions, branchId]);
-
   const branchDocs = useMemo(
-    () => docs.filter((d) => String(branchOf(d) || '') === String(branchId)),
+    () => (branchId ? docs.filter((d) => String(branchOf(d) || '') === String(branchId)) : docs),
     [docs, branchId, positions, positionByName],
   );
   const salesList = useMemo(
@@ -204,12 +216,10 @@ export default function AnalisaDokumen({ positions = [], masterData = {} }) {
     [branchDocs],
   );
 
-  // Selalu tepat 1 sales aktif (yang pertama bila belum ada / tidak valid).
-  useEffect(() => {
-    if (!salesList.includes(salesName)) setSalesName(salesList[0] || '');
-  }, [salesList, salesName]);
-
-  const myDocs = useMemo(() => branchDocs.filter((d) => d.salesman === salesName), [branchDocs, salesName]);
+  const myDocs = useMemo(
+    () => (salesName ? branchDocs.filter((d) => d.salesman === salesName) : branchDocs),
+    [branchDocs, salesName],
+  );
 
   const monthly = useMemo(
     () => (metric === 'nominal' ? monthlyTotals(myDocs, detailById) : monthlyCapaian(myDocs, detailById)),
@@ -224,8 +234,12 @@ export default function AnalisaDokumen({ positions = [], masterData = {} }) {
     [monthly, year, has2025],
   );
 
-  const branchLabel = branchOptions.find((o) => String(o.data?.id) === String(branchId))?.value || '';
+  const branchLabel = branchOptions.find((o) => String(o.data?.id || '') === String(branchId))?.value || 'Semua cabang';
   const salesIndex = salesList.indexOf(salesName);
+  const salesOptions = [
+    { value: 'Semua sales', data: { name: '' } },
+    ...salesList.map((name) => ({ value: name, hint: positionByName.get(name)?.position_type || '', data: { name } })),
+  ];
   const moveSales = (delta) => {
     if (!salesList.length) return;
     const next = salesList[(salesIndex + delta + salesList.length) % salesList.length];
@@ -237,10 +251,26 @@ export default function AnalisaDokumen({ positions = [], masterData = {} }) {
   const targetDoc = monthKey ? myDocs.find((d) => String(d.period || '').slice(0, 7) === monthKey) : null;
   const openMonthDoc = () => {
     if (month === null) return;
-    const q = new URLSearchParams({ origin: 'analisa', cabang: String(branchId || ''), salesName, periode: `${MONTHS_FULL[month]} ${year}` });
-    if (targetDoc) q.set('openDoc', String(targetDoc.id));
-    else q.set('name', salesName);
-    navigate(`/insetif?${q.toString()}`);
+    const q = new URLSearchParams();
+    if (targetDoc) q.set('id', String(targetDoc.id));
+    else {
+      if (salesName) q.set('name', salesName);
+      q.set('periode', `${year}-${String(month + 1).padStart(2, '0')}`);
+    }
+    if (branchId) q.set('cabang', String(branchId));
+    if (salesName) q.set('salesName', salesName);
+    navigate(`/analisa/dokumen-tersimpan?${q.toString()}`);
+  };
+
+  // Klik titik bulan: buka dokumen bulan itu bila ada, selain itu pilih bulan.
+  const onMonthPoint = (mi) => {
+    const key = `${year}-${String(mi + 1).padStart(2, '0')}`;
+    const doc = myDocs.find((d) => String(d.period || '').slice(0, 7) === key);
+    if (!doc) { setMonth(mi); return; }
+    const q = new URLSearchParams({ id: String(doc.id) });
+    if (branchId) q.set('cabang', String(branchId));
+    q.set('salesName', doc.salesman || '');
+    navigate(`/analisa/dokumen-tersimpan?${q.toString()}`);
   };
 
   const unit = metric === 'nominal' ? 'money' : 'pct';
@@ -270,10 +300,7 @@ export default function AnalisaDokumen({ positions = [], masterData = {} }) {
             compact
             displayValue={salesName}
             value={salesName}
-            options={salesList.map((name) => {
-              const pos = positionByName.get(name);
-              return { value: name, hint: pos?.position_type || '', data: { name } };
-            })}
+            options={salesOptions}
             onChange={(_n, _p, opt) => { setSalesName(String(opt?.data?.name ?? '')); setMonth(null); }}
             placeholder="Pilih sales"
           />
@@ -282,7 +309,7 @@ export default function AnalisaDokumen({ positions = [], masterData = {} }) {
           <button type="button" aria-label="Sales sebelumnya" onClick={() => moveSales(-1)} disabled={salesList.length < 2} className="grid h-8 w-8 place-items-center rounded-md border border-[var(--line)] bg-white text-ink-600 hover:bg-slate-50 disabled:opacity-40">
             <ChevronLeft size={14} aria-hidden="true" />
           </button>
-          <span className="min-w-[44px] text-center text-[11.5px] tabular-nums text-ink-500">{salesList.length ? salesIndex + 1 : 0} / {salesList.length}</span>
+          <span className="min-w-[44px] text-center text-[11.5px] tabular-nums text-ink-500">{salesIndex >= 0 ? salesIndex + 1 : '-'} / {salesList.length}</span>
           <button type="button" aria-label="Sales berikutnya" onClick={() => moveSales(1)} disabled={salesList.length < 2} className="grid h-8 w-8 place-items-center rounded-md border border-[var(--line)] bg-white text-ink-600 hover:bg-slate-50 disabled:opacity-40">
             <ChevronRight size={14} aria-hidden="true" />
           </button>
@@ -360,7 +387,7 @@ export default function AnalisaDokumen({ positions = [], masterData = {} }) {
                 unit={unit}
                 showStartBand={has2025}
                 highlightIndex={month !== null ? month + 1 : null}
-                onPointClick={(i) => { if (i >= 1 && i <= 12) setMonth(i - 1); }}
+                onPointClick={(i) => { if (i >= 1 && i <= 12) onMonthPoint(i - 1); }}
                 ariaLabel={`Tren omzet ${year} untuk ${salesName || 'sales terpilih'}`}
               />
             </section>
@@ -382,7 +409,7 @@ export default function AnalisaDokumen({ positions = [], masterData = {} }) {
                 ]}
                 unit={unit}
                 highlightIndex={month}
-                onPointClick={(i) => setMonth(i)}
+                onPointClick={onMonthPoint}
                 ariaLabel={`Perbandingan omzet bulanan ${year - 1} dan ${year} untuk ${salesName || 'sales terpilih'}`}
               />
             </section>

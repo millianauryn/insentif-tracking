@@ -635,10 +635,12 @@ export default function Insetif({
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const nameParam = searchParams.get('name') || '';
-  const openDocParam = searchParams.get('openDoc') || '';
-  // Drill-down dari Dashboard membawa cabang dan periode lewat URL.
+  const openDocParam = searchParams.get('openDoc') || searchParams.get('id') || '';
+  // Drill-down dari Dashboard/Grafik membawa cabang, sales, dan periode lewat URL.
   const periodeParam = searchParams.get('periode') || '';
   const cabangParam = searchParams.get('cabang') || '';
+  const salesIdParam = searchParams.get('salesId') || '';
+  const salesNameParam = searchParams.get('salesName') || '';
   // Asal drill-down dibawa lewat URL supaya tahan refresh:
   // origin=dashboard (dari Grafik Total) atau origin=analisa (dari grafik sales).
   const originParam = searchParams.get('origin');
@@ -662,7 +664,7 @@ export default function Insetif({
   const [divisionId, setDivisionId] = useState(savedFilters.divisionId || '');
   const [principalFilter, setPrincipalFilter] = useState(savedFilters.principalFilter || '');
   const [spvId, setSpvId] = useState(savedFilters.spvId || '');
-  const [salesId, setSalesId] = useState(savedFilters.salesId || '');
+  const [salesId, setSalesId] = useState(salesIdParam || savedFilters.salesId || '');
   const [periodStart, setPeriodStart] = useState(periodeParam ? (fromApiPeriod(periodeParam) || '') : (savedFilters.periodStart || ''));
   const [periodEnd, setPeriodEnd] = useState(periodeParam ? (fromApiPeriod(periodeParam) || '') : (savedFilters.periodEnd || ''));
 
@@ -689,6 +691,13 @@ export default function Insetif({
   useEffect(() => {
     saveFilters({ search, areaId, branchId, divisionId, principalFilter, spvId, salesId, periodStart, periodEnd });
   }, [search, areaId, branchId, divisionId, principalFilter, spvId, salesId, periodStart, periodEnd]);
+
+  // Nama sales dari URL (drill grafik) dipetakan ke id jabatan.
+  useEffect(() => {
+    if (!salesNameParam || !positions.length) return;
+    const pos = positions.find((p) => p.name === salesNameParam);
+    if (pos) setSalesId(String(pos.id));
+  }, [salesNameParam, positions]);
 
   // Initialize filters from URL params
   useEffect(() => {
@@ -947,9 +956,9 @@ export default function Insetif({
     const pos = positionByName.get(doc.salesman);
     const bid = positionBranchId(pos, positions);
     const month = Math.max(0, Number(String(doc.period || '').slice(5, 7)) - 1);
-    const q = new URLSearchParams({ sales: doc.salesman || '', month: String(Number.isFinite(month) ? month : 0) });
+    const q = new URLSearchParams({ sales: doc.salesman || '', bulan: String(Number.isFinite(month) ? month : 0) });
     if (bid) q.set('cabang', String(bid));
-    navigate(`/grafik?${q.toString()}`);
+    navigate(`/analisa/grafik-omzet?${q.toString()}`);
   };
 
   // Tombol "Kembali ke Grafik", 4 prioritas:
@@ -961,7 +970,7 @@ export default function Insetif({
       if (drillOrigin.cabang) q.set('cabang', drillOrigin.cabang);
       if (drillOrigin.divisi) q.set('divisi', drillOrigin.divisi);
       if (drillOrigin.jabatan) q.set('jabatan', drillOrigin.jabatan);
-      navigate(`/grafik?${q.toString()}`);
+      navigate(`/analisa/grafik-omzet?${q.toString()}`);
       return;
     }
     if (activeDoc) { openSalesChart(activeDoc); return; }
@@ -969,10 +978,10 @@ export default function Insetif({
       const q = new URLSearchParams();
       if (drillOrigin.cabang) q.set('cabang', drillOrigin.cabang);
       if (drillOrigin.salesName) q.set('sales', drillOrigin.salesName);
-      navigate(`/grafik${q.toString() ? `?${q.toString()}` : ''}`);
+      navigate(`/analisa/grafik-omzet${q.toString() ? `?${q.toString()}` : ''}`);
       return;
     }
-    navigate('/grafik');
+    navigate('/analisa/grafik-omzet');
   };
   const backLabel = drillOrigin?.from === 'dashboard' ? 'Kembali ke Grafik Total' : 'Kembali ke Grafik';
   const backTitle = drillOrigin?.from === 'dashboard'

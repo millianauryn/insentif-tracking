@@ -10,11 +10,15 @@ import { changePassword, errMsg } from '../api';
 
 const NAV = [
   { to: '/dashboard', label: 'Dashboard', end: true, page: 'dashboard', icon: LayoutDashboard },
-  { to: '/grafik', label: 'Analisa Dokumen', end: true, page: 'insetif', icon: ChartLine },
+];
+
+// Analisa Dokumen berisi dua halaman terpisah.
+const ANALISA_CHILDREN = [
+  { to: '/analisa/grafik-omzet', label: 'Grafik Omzet', page: 'insetif', icon: ChartLine },
+  { to: '/analisa/dokumen-tersimpan', label: 'Dokumen Tersimpan', page: 'insetif', icon: FolderOpen },
 ];
 
 const DOC_CHILDREN = [
-  { to: '/insetif', label: 'Dokumen Tersimpan', page: 'insetif', icon: FolderOpen },
   { to: '/documents/sales', label: 'Sales', page: 'documents_sales', icon: FileText },
   { to: '/documents/spv', label: 'SPV', page: 'documents_spv', icon: ClipboardList },
   { to: '/documents/bm', label: 'BM', page: 'documents_bm', icon: Crown },
@@ -52,6 +56,7 @@ export default function Layout({ title, breadcrumb = [], actions, children }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [docOpen, setDocOpen] = useState(false);
+  const [analisaOpen, setAnalisaOpen] = useState(false);
   const [changePwdOpen, setChangePwdOpen] = useState(false);
   const [changePwdLoading, setChangePwdLoading] = useState(false);
   const [changePwdCurrent, setChangePwdCurrent] = useState('');
@@ -70,15 +75,18 @@ export default function Layout({ title, breadcrumb = [], actions, children }) {
   const wasOpen = useRef(false);
 
   const docChildren = DOC_CHILDREN.filter((c) => canOpenPage(user, c.page));
-  const docActive = location.pathname.startsWith('/documents') || location.pathname.startsWith('/insetif');
+  const analisaChildren = ANALISA_CHILDREN.filter((c) => canOpenPage(user, c.page));
+  const docActive = location.pathname.startsWith('/documents');
   const initial = String(user?.name || user?.username || '?').trim().charAt(0).toUpperCase();
 
   // Drawer dan menu akun tertutup saat pindah halaman.
   useEffect(() => { setDrawerOpen(false); setAccountOpen(false); }, [location.pathname, location.search]);
 
-  // Submenu Inputan Dokumen otomatis terbuka bila route aktif ada di dalamnya.
-  const insideDocs = location.pathname.startsWith('/documents') || location.pathname.startsWith('/insetif');
+  // Submenu otomatis terbuka bila route aktif ada di dalamnya.
+  const insideDocs = location.pathname.startsWith('/documents');
   useEffect(() => { if (insideDocs) setDocOpen(true); }, [insideDocs]);
+  const insideAnalisa = location.pathname.startsWith('/analisa');
+  useEffect(() => { if (insideAnalisa) setAnalisaOpen(true); }, [insideAnalisa]);
 
   // Menu akun: klik di luar atau Escape menutupnya.
   useEffect(() => {
@@ -317,6 +325,44 @@ export default function Layout({ title, breadcrumb = [], actions, children }) {
                 </NavLink>
               );
             })}
+
+            {/* Analisa Dokumen: accordion berisi halaman grafik dan dokumen tersimpan. */}
+            {analisaChildren.length > 0 && (
+              <div>
+                <button
+                  type="button"
+                  aria-expanded={analisaOpen}
+                  aria-controls="drawer-analisa"
+                  onClick={() => setAnalisaOpen((v) => !v)}
+                  className={`${rowClass(insideAnalisa)} w-full justify-between`}
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <ChartLine size={15} className="shrink-0" aria-hidden="true" />
+                    Analisa Dokumen
+                  </span>
+                  <ChevronDown size={14} aria-hidden="true" style={{ transform: analisaOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s' }} />
+                </button>
+                {analisaOpen && (
+                  <div id="drawer-analisa" className="ml-3 mt-0.5 flex flex-col gap-0.5 border-l border-[var(--line)] pl-2">
+                    {analisaChildren.map((child) => {
+                      const ChildIcon = child.icon;
+                      return (
+                        <NavLink
+                          key={child.to}
+                          to={child.to}
+                          className={({ isActive }) => `flex items-center gap-2 rounded-md px-2.5 py-1.5 text-[12.5px] font-semibold transition-colors ${
+                            isActive ? 'bg-emerald-50 text-emerald-800' : 'text-ink-600 hover:bg-slate-100 hover:text-ink-900'
+                          }`}
+                        >
+                          <ChildIcon size={13} className="shrink-0" aria-hidden="true" />
+                          {child.label}
+                        </NavLink>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
 
             {docChildren.length > 0 && (
               <div>

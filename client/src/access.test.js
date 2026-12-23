@@ -21,7 +21,7 @@ describe('canOpenPage', () => {
 describe('firstOpenPage', () => {
   it('memilih halaman pertama yang diizinkan sesuai urutan', () => {
     const u = { role: 'observer', page_access: { dashboard: false, insetif: true } };
-    expect(firstOpenPage(u)?.path).toBe('/insetif');
+    expect(firstOpenPage(u)?.path).toBe('/analisa/grafik-omzet');
   });
   it('null bila tidak ada akses', () => {
     expect(firstOpenPage({ role: 'observer', page_access: {} })).toBe(null);
