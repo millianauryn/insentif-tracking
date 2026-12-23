@@ -1,35 +1,70 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { Loader2 } from 'lucide-react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { ChevronLeft, ChevronRight, Loader2, X } from 'lucide-react';
 import ComboSelect from '../components/ComboSelect';
 import { Button } from '../components/ui/button';
 import { errMsg, getDocument, listDocuments } from '../api';
 import { docPosition, positionBranchId } from '../lib/docHierarchy';
 import {
-  CONTINUOUS_LABELS, MONTHS_SHORT, average, continuousSeries, monthlyTotals, shortMoney, yearSeries,
+  CONTINUOUS_LABELS, MONTHS_SHORT, averageOf, continuousSeries, hasAny,
+  monthlyCapaian, monthlyTotals, niceTicks, shortMoney, shortPercent, yearSeries,
 } from '../lib/omzetSeries';
 
+const MONTHS_FULL = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
 const W = 760;
 
-// Grafik garis sederhana (SVG): sumbu Y nominal, sumbu X label bulan.
-// lines: [{ color, values, label, dashed? }]; dashedAt = garis putus-putus horizontal.
-export function LineChart({ labels, lines, dashedAt = null, dashedLabel = '', height = 180, ariaLabel, highlightIndex = null }) {
+// Pecah deret menjadi segmen tanpa nilai null: garis terputus, bukan turun ke 0.
+function segments(values) {
+  const out = [];
+  let cur = [];
+  (values || []).forEach((v, i) => {
+    if (v === null || v === undefined || !Number.isFinite(Number(v))) {
+      if (cur.length) out.push(cur);
+      cur = [];
+      return;
+    }
+    cur.push({ i, v: Number(v) });
+  });
+  if (cur.length) out.push(cur);
+  return out;
+}
+
+// Grafik garis SVG: nilai null memutus garis, sumbu Y kelipatan bulat,
+// opsional garis rata-rata putus-putus dan sorotan bulan.
+export function LineChart({
+  labels, lines, average = null, averageLabel = '', height = 270, ariaLabel,
+  highlightIndex = null, unit = 'money', showStartBand = false, onPointClick = null,
+}) {
   const H = height;
-  const P = { l: 46, r: 12, t: 12, b: 24 };
-  const all = [...lines.flatMap((l) => l.values), ...(dashedAt ? [dashedAt] : [])].map(Number).filter(Number.isFinite);
-  const max = Math.max(1, ...all) * 1.1;
+  const P = { l: 52, r: 14, t: 16, b: 26 };
+  const all = lines.flatMap((l) => l.values || [])
+    .filter((v) => v !== null && v !== undefined && Number.isFinite(Number(v)))
+    .map(Number);
+  if (average !== null) all.push(Number(average));
+  const { top, ticks } = niceTicks(Math.max(1, ...all), 4);
   const n = labels.length;
   const x = (i) => P.l + (i * (W - P.l - P.r)) / Math.max(1, n - 1);
-  const y = (v) => P.t + (H - P.t - P.b) * (1 - (Number(v) || 0) / max);
-  const path = (values) => values.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
-  const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => max * f);
+  const y = (v) => P.t + (H - P.t - P.b) * (1 - (Number(v) || 0) / top);
+  const fmt = unit === 'pct' ? shortPercent : shortMoney;
+  const linePath = (seg) => seg.map((p, k) => `${k ? 'L' : 'M'}${x(p.i).toFixed(1)},${y(p.v).toFixed(1)}`).join(' ');
+  const areaPath = (seg) => {
+    if (seg.length < 2) return '';
+    const base = y(0);
+    return `${linePath(seg)} L${x(seg[seg.length - 1].i).toFixed(1)},${base} L${x(seg[0].i).toFixed(1)},${base} Z`;
+  };
 
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={ariaLabel} className="w-full max-w-[760px]">
-      {ticks.map((t, i) => (
-        <g key={i}>
+    <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={ariaLabel} className="w-full">
+      {showStartBand && (
+        <g>
+          <rect x={P.l} y={P.t} width={Math.max(0, x(0.5) - P.l)} height={H - P.t - P.b} fill="#F1F5F9" />
+          <line x1={x(0.5)} x2={x(0.5)} y1={P.t} y2={H - P.b} stroke="#CBD5E1" strokeWidth="1" strokeDasharray="3 3" />
+        </g>
+      )}
+      {ticks.map((t) => (
+        <g key={t}>
           <line x1={P.l} x2={W - P.r} y1={y(t)} y2={y(t)} stroke="#EDF1EF" strokeWidth="1" />
-          <text x={P.l - 6} y={y(t) + 3} textAnchor="end" fontSize="9" fill="#7B8985">{shortMoney(t)}</text>
+          <text x={P.l - 6} y={y(t) + 3} textAnchor="end" fontSize="9" fill="#7B8985">{fmt(t)}</text>
         </g>
       ))}
       {labels.map((label, i) => (
@@ -41,47 +76,59 @@ export function LineChart({ labels, lines, dashedAt = null, dashedLabel = '', he
           <line x1={x(highlightIndex)} x2={x(highlightIndex)} y1={P.t} y2={H - P.b} stroke="#1F6B50" strokeWidth="1" strokeDasharray="3 3" opacity="0.45" />
         </g>
       )}
-      {dashedAt !== null && (
+      {average !== null && (
         <g>
-          <line x1={P.l} x2={W - P.r} y1={y(dashedAt)} y2={y(dashedAt)} stroke="#B45309" strokeWidth="1.5" strokeDasharray="6 5" />
-          <text x={W - P.r} y={y(dashedAt) - 5} textAnchor="end" fontSize="10" fill="#B45309">
-            {dashedLabel} {shortMoney(dashedAt)}
-          </text>
+          <line x1={P.l} x2={W - P.r} y1={y(average)} y2={y(average)} stroke="#D97706" strokeWidth="1.5" strokeDasharray="6 5" />
+          <text x={W - P.r} y={y(average) - 5} textAnchor="end" fontSize="9.5" fill="#B45309">{averageLabel}</text>
         </g>
       )}
-      {lines.map((line) => (
-        <g key={line.label}>
+      {lines.map((line) => segments(line.values).map((seg, si) => (
+        <g key={`${line.label}-${si}`}>
+          {line.area && areaPath(seg) && <path d={areaPath(seg)} fill={line.color} opacity="0.08" />}
           <path
-            d={path(line.values)}
+            d={linePath(seg)}
             fill="none"
             stroke={line.color}
-            strokeWidth={line.dashed ? 1.3 : 1.8}
+            strokeWidth={line.dashed ? 1.4 : 2}
             strokeDasharray={line.dashed ? '6 5' : undefined}
             strokeLinejoin="round"
             strokeLinecap="round"
           />
-          {line.values.map((v, i) => (
-            <circle key={i} cx={x(i)} cy={y(v)} r="2.4" fill="#fff" stroke={line.color} strokeWidth="1.5">
-              <title>{`${line.label} · ${labels[i]}: Rp ${(Number(v) || 0).toLocaleString('id-ID')}`}</title>
-            </circle>
-          ))}
+          {seg.map((p) => {
+            const prev = seg.find((q) => q.i === p.i - 1);
+            const parts = [`${labels[p.i]}: ${fmt(p.v)}`];
+            if (prev) parts.push(`Transisi: ${p.v - prev.v >= 0 ? '+' : ''}${fmt(p.v - prev.v)}`);
+            if (average !== null) parts.push(`vs rata-rata: ${p.v - average >= 0 ? '+' : ''}${fmt(p.v - average)}`);
+            return (
+              <circle
+                key={p.i}
+                cx={x(p.i)}
+                cy={y(p.v)}
+                r="2.6"
+                fill="#fff"
+                stroke={line.color}
+                strokeWidth="1.6"
+                onClick={onPointClick ? () => onPointClick(p.i) : undefined}
+                style={onPointClick ? { cursor: 'pointer' } : undefined}
+              >
+                <title>{`${line.label} · ${parts.join(' · ')}`}</title>
+              </circle>
+            );
+          })}
         </g>
-      ))}
+      )))}
     </svg>
   );
 }
 
 function Legend({ items }) {
   return (
-    <div className="mb-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-ink-500">
+    <div className="mb-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-[10.5px] text-ink-500">
       {items.map((it) => (
         <span key={it.label} className="inline-flex items-center gap-1.5">
           <span
             aria-hidden="true"
-            style={{
-              display: 'inline-block', width: 18, height: 0,
-              borderTop: `${it.dashed ? '1.5px dashed' : '2.5px solid'} ${it.color}`,
-            }}
+            style={{ display: 'inline-block', width: 16, height: 0, borderTop: `${it.dashed ? '1.5px dashed' : '2.5px solid'} ${it.color}` }}
           />
           {it.label}
         </span>
@@ -90,18 +137,21 @@ function Legend({ items }) {
   );
 }
 
-export default function OmzetChart({ positions = [], masterData = {} }) {
+export default function AnalisaDokumen({ positions = [], masterData = {} }) {
   const year = new Date().getFullYear();
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  // Filter awal dari URL (dipakai tombol "Kembali ke Grafik").
-  const monthParam = Number(searchParams.get('month'));
-  const highlightMonth = Number.isInteger(monthParam) && monthParam >= 0 && monthParam <= 11 ? monthParam : null;
+  const rawMonth = searchParams.get('month');
+  const monthParam = rawMonth === null ? NaN : Number(rawMonth);
+  const [month, setMonth] = useState(Number.isInteger(monthParam) && monthParam >= 0 && monthParam <= 11 ? monthParam : null);
   const [docs, setDocs] = useState([]);
   const [detailById, setDetailById] = useState(() => new Map());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [branchId, setBranchId] = useState(searchParams.get('cabang') || '');
   const [salesName, setSalesName] = useState(searchParams.get('sales') || '');
+  const [metric, setMetric] = useState('nominal');
+  const [showAvg, setShowAvg] = useState(true);
   const [reloadKey, setReloadKey] = useState(0);
 
   const positionByName = useMemo(() => new Map((positions || []).map((p) => [p.name, p])), [positions]);
@@ -118,8 +168,8 @@ export default function OmzetChart({ positions = [], masterData = {} }) {
         const list = res.documents || [];
         setDocs(list);
         const relevant = list.filter((d) => {
-          const y = Number(String(d.period || '').slice(0, 4));
-          return y >= year - 1 && y <= year + 1;
+          const yr = Number(String(d.period || '').slice(0, 4));
+          return yr >= year - 1 && yr <= year + 1;
         });
         const pairs = await Promise.all(relevant.map((d) => getDocument(d.id)
           .then((r) => [d.id, r.document])
@@ -134,60 +184,140 @@ export default function OmzetChart({ positions = [], masterData = {} }) {
     return () => { alive = false; };
   }, [year, reloadKey]);
 
+  const branchOf = (doc) => positionBranchId(docPosition(doc, positions, positionByName), positions);
   const branchOptions = useMemo(
-    () => [{ value: 'Semua cabang', data: { id: '' } }, ...(masterData.branches || []).map((b) => ({ value: b.name, hint: b.city || '', data: b }))],
+    () => (masterData.branches || []).filter((b) => b.is_active !== 0 && b.active !== 0).map((b) => ({ value: b.name, hint: b.city || '', data: b })),
     [masterData.branches],
   );
-  const salesOptions = useMemo(() => {
-    const names = [...new Set(docs.map((d) => d.salesman).filter(Boolean))].sort();
-    return [{ value: 'Semua sales', data: { name: '' } }, ...names.map((n) => ({ value: n, data: { name: n } }))];
-  }, [docs]);
 
-  const filteredDocs = useMemo(() => docs.filter((d) => {
-    if (salesName && d.salesman !== salesName) return false;
-    if (branchId) {
-      const pos = docPosition(d, positions, positionByName);
-      const bid = positionBranchId(pos, positions);
-      if (String(bid || '') !== String(branchId)) return false;
-    }
-    return true;
-  }), [docs, salesName, branchId, positions, positionByName]);
+  // Selalu tepat 1 cabang aktif.
+  useEffect(() => {
+    if (!branchId && branchOptions.length) setBranchId(String(branchOptions[0].data.id));
+  }, [branchOptions, branchId]);
 
-  const monthly = useMemo(() => monthlyTotals(filteredDocs, detailById), [filteredDocs, detailById]);
+  const branchDocs = useMemo(
+    () => docs.filter((d) => String(branchOf(d) || '') === String(branchId)),
+    [docs, branchId, positions, positionByName],
+  );
+  const salesList = useMemo(
+    () => [...new Set(branchDocs.map((d) => d.salesman).filter(Boolean))].sort(),
+    [branchDocs],
+  );
+
+  // Selalu tepat 1 sales aktif (yang pertama bila belum ada / tidak valid).
+  useEffect(() => {
+    if (!salesList.includes(salesName)) setSalesName(salesList[0] || '');
+  }, [salesList, salesName]);
+
+  const myDocs = useMemo(() => branchDocs.filter((d) => d.salesman === salesName), [branchDocs, salesName]);
+
+  const monthly = useMemo(
+    () => (metric === 'nominal' ? monthlyTotals(myDocs, detailById) : monthlyCapaian(myDocs, detailById)),
+    [myDocs, detailById, metric],
+  );
   const thisYear = useMemo(() => yearSeries(monthly, year), [monthly, year]);
   const lastYear = useMemo(() => yearSeries(monthly, year - 1), [monthly, year]);
-  const continuous = useMemo(() => continuousSeries(monthly, year), [monthly, year]);
-  const lastYearAvg = useMemo(() => average(lastYear), [lastYear]);
-  const hasData = filteredDataHasValues(thisYear) || filteredDataHasValues(lastYear);
+  const has2025 = useMemo(() => hasAny(lastYear), [lastYear]);
+  const avg = useMemo(() => averageOf(lastYear), [lastYear]);
+  const continuous = useMemo(
+    () => (has2025 ? continuousSeries(monthly, year) : [null, ...yearSeries(monthly, year), null]),
+    [monthly, year, has2025],
+  );
+
+  const branchLabel = branchOptions.find((o) => String(o.data?.id) === String(branchId))?.value || '';
+  const salesIndex = salesList.indexOf(salesName);
+  const moveSales = (delta) => {
+    if (!salesList.length) return;
+    const next = salesList[(salesIndex + delta + salesList.length) % salesList.length];
+    setSalesName(next);
+    setMonth(null);
+  };
+
+  const monthKey = month !== null ? `${year}-${String(month + 1).padStart(2, '0')}` : null;
+  const targetDoc = monthKey ? myDocs.find((d) => String(d.period || '').slice(0, 7) === monthKey) : null;
+  const openMonthDoc = () => {
+    if (month === null) return;
+    const q = new URLSearchParams({ origin: 'analisa', cabang: String(branchId || ''), salesName, periode: `${MONTHS_FULL[month]} ${year}` });
+    if (targetDoc) q.set('openDoc', String(targetDoc.id));
+    else q.set('name', salesName);
+    navigate(`/insetif?${q.toString()}`);
+  };
+
+  const unit = metric === 'nominal' ? 'money' : 'pct';
+  const metricLabel = metric === 'nominal' ? 'Nominal (Jt)' : 'Capaian (%)';
+  const empty = !loading && !error && !hasAny(thisYear) && !has2025;
 
   return (
-    <article className="card">
-      <div className="mb-3 flex flex-wrap items-end gap-2">
+    <article className="card space-y-3">
+      {/* Seleksi cascading: 1 cabang, 1 sales, tanpa opsi "Semua". */}
+      <div className="flex flex-wrap items-end gap-2">
         <div className="min-w-[170px] flex-1">
-          <label htmlFor="chart-cabang" className="mb-1 block text-[11px] font-semibold text-ink-500">Cabang</label>
+          <label htmlFor="an-cabang" className="mb-1 block text-[11px] font-semibold text-ink-500">Cabang</label>
           <ComboSelect
-            id="chart-cabang"
+            id="an-cabang"
             compact
-            displayValue={branchOptions.find((o) => String(o.data?.id || '') === String(branchId))?.value || 'Semua cabang'}
-            value={branchOptions.find((o) => String(o.data?.id || '') === String(branchId))?.value || 'Semua cabang'}
+            displayValue={branchLabel}
+            value={branchLabel}
             options={branchOptions}
-            onChange={(_n, _p, opt) => setBranchId(String(opt?.data?.id ?? ''))}
-            placeholder="Semua cabang"
+            onChange={(_n, _p, opt) => { setBranchId(String(opt?.data?.id ?? '')); setMonth(null); }}
+            placeholder="Pilih cabang"
           />
         </div>
-        <div className="min-w-[170px] flex-1">
-          <label htmlFor="chart-sales" className="mb-1 block text-[11px] font-semibold text-ink-500">Sales</label>
+        <div className="min-w-[190px] flex-[2]">
+          <label htmlFor="an-sales" className="mb-1 block text-[11px] font-semibold text-ink-500">Sales</label>
           <ComboSelect
-            id="chart-sales"
+            id="an-sales"
             compact
-            displayValue={salesName || 'Semua sales'}
-            value={salesName || 'Semua sales'}
-            options={salesOptions}
-            onChange={(_n, _p, opt) => setSalesName(String(opt?.data?.name ?? ''))}
-            placeholder="Semua sales"
+            displayValue={salesName}
+            value={salesName}
+            options={salesList.map((name) => {
+              const pos = positionByName.get(name);
+              return { value: name, hint: pos?.position_type || '', data: { name } };
+            })}
+            onChange={(_n, _p, opt) => { setSalesName(String(opt?.data?.name ?? '')); setMonth(null); }}
+            placeholder="Pilih sales"
           />
         </div>
-        <span className="pb-1.5 text-[11.5px] tabular-nums text-ink-400">{filteredDocs.length} dokumen</span>
+        <div className="flex items-center gap-1 pb-0.5">
+          <button type="button" aria-label="Sales sebelumnya" onClick={() => moveSales(-1)} disabled={salesList.length < 2} className="grid h-8 w-8 place-items-center rounded-md border border-[var(--line)] bg-white text-ink-600 hover:bg-slate-50 disabled:opacity-40">
+            <ChevronLeft size={14} aria-hidden="true" />
+          </button>
+          <span className="min-w-[44px] text-center text-[11.5px] tabular-nums text-ink-500">{salesList.length ? salesIndex + 1 : 0} / {salesList.length}</span>
+          <button type="button" aria-label="Sales berikutnya" onClick={() => moveSales(1)} disabled={salesList.length < 2} className="grid h-8 w-8 place-items-center rounded-md border border-[var(--line)] bg-white text-ink-600 hover:bg-slate-50 disabled:opacity-40">
+            <ChevronRight size={14} aria-hidden="true" />
+          </button>
+        </div>
+        <label className="inline-flex cursor-pointer items-center gap-1.5 pb-1.5 text-[11.5px] font-semibold text-ink-600">
+          <input type="checkbox" checked={showAvg} onChange={(e) => setShowAvg(e.target.checked)} style={{ width: 14, height: 14, minHeight: 0, padding: 0 }} className="accent-[var(--primary)]" />
+          Rata-rata 2025
+        </label>
+        <div className="seg pb-0.5" role="group" aria-label="Metrik grafik">
+          {[['nominal', 'Nominal (Jt)'], ['pct', 'Capaian (%)']].map(([id, label]) => (
+            <button key={id} type="button" className="seg-btn" aria-pressed={metric === id} onClick={() => setMetric(id)}>{label}</button>
+          ))}
+        </div>
+      </div>
+
+      {/* Bar konteks 1 baris. */}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-y border-[var(--line)] py-1.5 text-[11.5px] text-ink-500">
+        <span className="font-semibold text-ink-900">{salesName || '-'}</span>
+        <span aria-hidden="true">·</span>
+        <span>{branchLabel || '-'}</span>
+        <span aria-hidden="true">·</span>
+        <span>{positionByName.get(salesName)?.position_type || '-'}</span>
+        {month !== null ? (
+          <span className="ml-auto flex items-center gap-1.5">
+            <span className="inline-flex items-center gap-0.5 rounded-md border border-[var(--line)] bg-white px-1">
+              <button type="button" aria-label="Bulan sebelumnya" onClick={() => setMonth((m) => (m + 11) % 12)} className="grid h-6 w-6 place-items-center rounded text-ink-500 hover:bg-slate-50"><ChevronLeft size={12} aria-hidden="true" /></button>
+              <strong className="px-1 text-[11.5px] tabular-nums text-ink-800">{MONTHS_SHORT[month]} {year}</strong>
+              <button type="button" aria-label="Bulan berikutnya" onClick={() => setMonth((m) => (m + 1) % 12)} className="grid h-6 w-6 place-items-center rounded text-ink-500 hover:bg-slate-50"><ChevronRight size={12} aria-hidden="true" /></button>
+            </span>
+            <Button size="sm" variant="outline" className="h-7 px-2 text-[11.5px]" onClick={openMonthDoc}>Buka Dokumen [{MONTHS_SHORT[month]}] →</Button>
+            <button type="button" aria-label="Lepas pilihan bulan" onClick={() => setMonth(null)} className="grid h-6 w-6 place-items-center rounded text-ink-400 hover:bg-slate-100 hover:text-ink-700"><X size={12} aria-hidden="true" /></button>
+          </span>
+        ) : (
+          <span className="ml-auto text-ink-400">Klik titik bulan pada grafik untuk membuka dokumen.</span>
+        )}
       </div>
 
       {loading ? (
@@ -199,55 +329,60 @@ export default function OmzetChart({ positions = [], masterData = {} }) {
           <p className="mb-2 text-[13px] text-[var(--danger)]">{error}</p>
           <Button variant="outline" size="sm" onClick={() => setReloadKey((k) => k + 1)}>Coba lagi</Button>
         </div>
-      ) : !hasData ? (
+      ) : empty ? (
         <div className="py-10 text-center">
           <p className="text-[13px] font-semibold text-ink-700">Belum ada omzet untuk {year} atau {year - 1}</p>
           <p className="mt-1 text-[12px] text-ink-400">Buat dokumen dengan kriteria TOTAL OMZET untuk melihat grafik.</p>
         </div>
       ) : (
-        <div className="space-y-4">
-          <section>
-            <h2 className="text-[12.5px] font-bold text-ink-900">Tren omzet {year}</h2>
-            <p className="mb-0.5 text-[11px] text-ink-500">
-              Disambung dari Desember {year - 1} sampai Januari {year + 1}. Putus-putus = rata-rata omzet {year - 1}.
+        <>
+          {!has2025 && (
+            <p className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[10.5px] font-semibold text-slate-600">
+              Data 2025 belum tersedia
             </p>
-            <Legend items={[
-              { label: `Omzet ${year}`, color: '#1F6B50' },
-              { label: `Rata-rata ${year - 1}`, color: '#B45309', dashed: true },
-            ]} />
-            <LineChart
-              labels={CONTINUOUS_LABELS}
-              lines={[{ label: `Omzet`, color: '#1F6B50', values: continuous }]}
-              dashedAt={lastYearAvg || null}
-              dashedLabel="rata-rata lalu"
-              ariaLabel={`Tren omzet ${year} dengan garis rata-rata omzet ${year - 1}`}
-              highlightIndex={highlightMonth !== null ? highlightMonth + 1 : null}
-            />
-          </section>
-
-          <section className="border-t border-[var(--line)] pt-4">
-            <h2 className="text-[12.5px] font-bold text-ink-900">Apples to Apples</h2>
-            <p className="mb-0.5 text-[11px] text-ink-500">Omzet per bulan, {year - 1} dibanding {year}.</p>
-            <Legend items={[
-              { label: `${year - 1}`, color: '#1D4ED8' },
-              { label: `${year}`, color: '#B42318' },
-            ]} />
-            <LineChart
-              labels={MONTHS_SHORT}
-              lines={[
-                { label: String(year - 1), color: '#1D4ED8', values: lastYear },
-                { label: String(year), color: '#B42318', values: thisYear },
-              ]}
-              ariaLabel={`Perbandingan omzet bulanan ${year - 1} dan ${year}`}
-              highlightIndex={highlightMonth}
-            />
-          </section>
-        </div>
+          )}
+          <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
+            <section>
+              <h2 className="text-[12.5px] font-bold text-ink-900">Tren Omzet {year}</h2>
+              <p className="mb-0.5 text-[10.5px] text-ink-500">Disambung dari Desember {year - 1} sampai Januari {year + 1}.</p>
+              <Legend items={[
+                { label: `${year}`, color: '#047857' },
+                ...(showAvg && avg.value !== null ? [{ label: `Rata-rata ${year - 1}: ${shortMoney(avg.value)} (${avg.count} bln)`, color: '#D97706', dashed: true }] : []),
+              ]} />
+              <LineChart
+                labels={CONTINUOUS_LABELS}
+                lines={[{ label: String(year), color: '#047857', values: continuous }]}
+                average={showAvg ? avg.value : null}
+                averageLabel={avg.value !== null ? `Rata-rata ${year - 1}: ${shortMoney(avg.value)} (${avg.count} bln)` : ''}
+                unit={unit}
+                showStartBand={has2025}
+                highlightIndex={month !== null ? month + 1 : null}
+                onPointClick={(i) => { if (i >= 1 && i <= 12) setMonth(i - 1); }}
+                ariaLabel={`Tren omzet ${year} untuk ${salesName || 'sales terpilih'}`}
+              />
+            </section>
+            <section>
+              <h2 className="text-[12.5px] font-bold text-ink-900">Apples to Apples</h2>
+              <p className="mb-0.5 text-[10.5px] text-ink-500">Bulan yang sama, {year - 1} dibanding {year}.</p>
+              <Legend items={[
+                { label: String(year), color: '#047857' },
+                ...(has2025 ? [{ label: String(year - 1), color: '#64748B', dashed: true }] : []),
+              ]} />
+              <LineChart
+                labels={MONTHS_SHORT}
+                lines={[
+                  { label: String(year), color: '#047857', values: thisYear, area: true },
+                  ...(has2025 ? [{ label: String(year - 1), color: '#64748B', values: lastYear, dashed: true }] : []),
+                ]}
+                unit={unit}
+                highlightIndex={month}
+                onPointClick={(i) => setMonth(i)}
+                ariaLabel={`Perbandingan omzet bulanan ${year - 1} dan ${year} untuk ${salesName || 'sales terpilih'}`}
+              />
+            </section>
+          </div>
+        </>
       )}
     </article>
   );
-}
-
-function filteredDataHasValues(series) {
-  return (series || []).some((v) => Number(v) > 0);
 }

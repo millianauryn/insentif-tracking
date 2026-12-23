@@ -61,11 +61,12 @@ describe('Shell Topbar + Drawer', () => {
     expect(html).toContain('Keluar');
   });
 
-  it('observer tanpa halaman dokumen tidak melihat Inputan Dokumen dan Data Master', () => {
+  it('observer hanya melihat menu yang diizinkan (Dokumen Tersimpan, bukan Data Master)', () => {
     const html = renderLayout({ id: 3, username: 'direksi', role: 'observer', page_access: observerPages });
     expect(html).toContain('Dashboard');
     expect(html).toContain('Analisa Dokumen');
-    expect(html).not.toContain('Inputan Dokumen');
+    // Dokumen Tersimpan ada di bawah Inputan Dokumen dan boleh dibuka observer.
+    expect(html).toContain('Inputan Dokumen');
     expect(html).not.toContain('Data Master');
   });
 

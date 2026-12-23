@@ -399,7 +399,7 @@ function App() {
       ) : <Navigate to="/login" replace={true} />}
       />
       <Route path="/grafik" element={user ? (
-        <Layout title="Grafik Omzet" breadcrumb={['Grafik Omzet']}>
+        <Layout title="Analisa Dokumen" breadcrumb={['Analisa Dokumen']}>
           <Suspense fallback={<div role="status">Memuat…</div>}>
             <OmzetChart positions={positions} masterData={adminData?.masterData} />
           </Suspense>

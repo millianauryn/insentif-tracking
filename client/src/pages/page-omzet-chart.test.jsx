@@ -13,8 +13,8 @@ describe('LineChart', () => {
     expect(html).toContain('Jan');
   });
 
-  it('menampilkan garis putus-putus rata-rata bila ada nilainya', () => {
-    const html = renderToString(<LineChart labels={labels} lines={lines} dashedAt={150} dashedLabel="rata-rata lalu" ariaLabel="uji" />);
+  it('menampilkan garis rata-rata putus-putus bila ada nilainya', () => {
+    const html = renderToString(<LineChart labels={labels} lines={lines} average={150} averageLabel="rata-rata lalu" ariaLabel="uji" />);
     expect(html).toContain('stroke-dasharray');
     expect(html).toContain('rata-rata lalu');
   });
@@ -22,5 +22,17 @@ describe('LineChart', () => {
   it('tanpa rata-rata tidak ada garis putus-putus', () => {
     const html = renderToString(<LineChart labels={labels} lines={lines} ariaLabel="uji" />);
     expect(html).not.toContain('stroke-dasharray');
+  });
+
+  it('nilai null memutus garis, bukan turun ke 0', () => {
+    const html = renderToString(<LineChart labels={labels} lines={[{ ...lines[0], values: [100, null, 180] }]} ariaLabel="uji" />);
+    // dua segmen terpisah -> dua path garis, dan hanya 2 titik
+    expect((html.match(/<path/g) || []).length).toBe(2);
+    expect((html.match(/<circle/g) || []).length).toBe(2);
+  });
+
+  it('menyorot bulan terpilih', () => {
+    const html = renderToString(<LineChart labels={labels} lines={lines} highlightIndex={1} ariaLabel="uji" />);
+    expect(html).toContain('opacity="0.07"');
   });
 });

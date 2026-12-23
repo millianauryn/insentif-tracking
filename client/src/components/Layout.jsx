@@ -10,11 +10,11 @@ import { changePassword, errMsg } from '../api';
 
 const NAV = [
   { to: '/dashboard', label: 'Dashboard', end: true, page: 'dashboard', icon: LayoutDashboard },
-  { to: '/insetif', label: 'Analisa Dokumen', end: true, page: 'insetif', icon: FileText },
-  { to: '/grafik', label: 'Grafik Omzet', end: true, page: 'insetif', icon: ChartLine },
+  { to: '/grafik', label: 'Analisa Dokumen', end: true, page: 'insetif', icon: ChartLine },
 ];
 
 const DOC_CHILDREN = [
+  { to: '/insetif', label: 'Dokumen Tersimpan', page: 'insetif', icon: FolderOpen },
   { to: '/documents/sales', label: 'Sales', page: 'documents_sales', icon: FileText },
   { to: '/documents/spv', label: 'SPV', page: 'documents_spv', icon: ClipboardList },
   { to: '/documents/bm', label: 'BM', page: 'documents_bm', icon: Crown },
@@ -70,11 +70,15 @@ export default function Layout({ title, breadcrumb = [], actions, children }) {
   const wasOpen = useRef(false);
 
   const docChildren = DOC_CHILDREN.filter((c) => canOpenPage(user, c.page));
-  const docActive = location.pathname.startsWith('/documents');
+  const docActive = location.pathname.startsWith('/documents') || location.pathname.startsWith('/insetif');
   const initial = String(user?.name || user?.username || '?').trim().charAt(0).toUpperCase();
 
   // Drawer dan menu akun tertutup saat pindah halaman.
   useEffect(() => { setDrawerOpen(false); setAccountOpen(false); }, [location.pathname, location.search]);
+
+  // Submenu Inputan Dokumen otomatis terbuka bila route aktif ada di dalamnya.
+  const insideDocs = location.pathname.startsWith('/documents') || location.pathname.startsWith('/insetif');
+  useEffect(() => { if (insideDocs) setDocOpen(true); }, [insideDocs]);
 
   // Menu akun: klik di luar atau Escape menutupnya.
   useEffect(() => {
@@ -89,12 +93,17 @@ export default function Layout({ title, breadcrumb = [], actions, children }) {
     };
   }, [accountOpen]);
 
-  // Drawer tertutup dengan Escape.
+  // Drawer tertutup dengan Escape; halaman tidak ikut scroll selama terbuka.
   useEffect(() => {
     if (!drawerOpen) return undefined;
     const onKey = (e) => { if (e.key === 'Escape') setDrawerOpen(false); };
     document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.body.style.overflow = prevOverflow;
+    };
   }, [drawerOpen]);
 
   // Fokus pindah ke tombol tutup saat drawer dibuka, kembali ke hamburger saat ditutup.
