@@ -983,19 +983,24 @@ export default function Insetif({
     }
     navigate('/analisa/grafik-omzet');
   };
-  const backLabel = drillOrigin?.from === 'dashboard' ? 'Kembali ke Grafik Total' : 'Kembali ke Grafik';
-  const backTitle = drillOrigin?.from === 'dashboard'
-    ? 'Kembali ke Grafik Total seluruh sales di Dashboard'
+  const fromDashboard = drillOrigin?.from === 'dashboard';
+  // Dari Dashboard: tombol header membuka grafik sales dokumen aktif;
+  // tombol banner yang kembali ke grafik total.
+  const backLabel = fromDashboard ? 'Grafik Sales Ini' : 'Kembali ke Grafik';
+  const backTitle = fromDashboard
+    ? (activeDoc ? `Buka grafik ${activeDoc.salesman || 'sales'} (${docPeriodLabel(activeDoc)})` : 'Pilih dokumen untuk membuka grafik sales')
     : activeDoc
       ? `Kembali ke grafik ${activeDoc.salesman || 'sales'} (${docPeriodLabel(activeDoc)})`
       : 'Kembali ke grafik Analisa Dokumen';
+  const backAction = fromDashboard ? () => openSalesChart(activeDoc) : backToGrafik;
   const backButton = (extra = '') => (
     <button
       type="button"
-      onClick={backToGrafik}
+      onClick={backAction}
+      disabled={fromDashboard && !activeDoc}
       title={backTitle}
       aria-label={backTitle}
-      className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-emerald-600 bg-white px-3 text-[12.5px] font-semibold text-emerald-800 shadow-sm transition-colors hover:bg-emerald-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 ${extra}`}
+      className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-emerald-600 bg-white px-3 text-[12.5px] font-semibold text-emerald-800 shadow-sm transition-colors hover:bg-emerald-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 disabled:cursor-not-allowed disabled:opacity-50 ${extra}`}
     >
       <ArrowLeft size={14} aria-hidden="true" />
       <ChartLine size={14} aria-hidden="true" />
@@ -1013,11 +1018,10 @@ export default function Insetif({
       </span>
       <button
         type="button"
-        disabled={drillOrigin.from === 'dashboard' && !activeDoc}
-        onClick={() => (drillOrigin.from === 'dashboard' ? openSalesChart(activeDoc) : navigate('/dashboard'))}
+        onClick={() => (fromDashboard ? backToGrafik() : navigate('/dashboard'))}
         className="rounded-md border border-emerald-300 bg-white px-2 py-0.5 font-semibold text-emerald-800 transition-colors hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-50"
       >
-        {drillOrigin.from === 'dashboard' ? 'Grafik Sales Ini' : 'Dashboard'}
+        {fromDashboard ? 'Kembali ke Grafik Total' : 'Dashboard'}
       </button>
     </div>
   ) : null;

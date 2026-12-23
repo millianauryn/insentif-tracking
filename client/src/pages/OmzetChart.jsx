@@ -11,6 +11,18 @@ import {
 } from '../lib/omzetSeries';
 
 const MONTHS_FULL = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+
+// Filter bertahan antar halaman (per tab); hanya tombol Reset yang mengosongkan.
+const FILTERS_KEY = 'analisa-grafik-filters';
+const loadChartFilters = () => {
+  try { return JSON.parse(window.sessionStorage.getItem(FILTERS_KEY)) || {}; } catch { return {}; }
+};
+const saveChartFilters = (value) => {
+  try { window.sessionStorage.setItem(FILTERS_KEY, JSON.stringify(value)); } catch { /* storage penuh/diblokir: abaikan */ }
+};
+const clearChartFilters = () => {
+  try { window.sessionStorage.removeItem(FILTERS_KEY); } catch { /* abaikan */ }
+};
 const W = 760;
 
 // Pecah deret menjadi segmen tanpa nilai null: garis terputus, bukan turun ke 0.
@@ -146,26 +158,51 @@ export default function AnalisaDokumen({ positions = [], masterData = {} }) {
   const monthParam = rawMonth === null ? NaN : Number(rawMonth);
   const cabangParam = searchParams.get('cabang') || '';
   const salesParam = searchParams.get('sales') || '';
+  // URL menang; bila tidak ada, filter terakhir dari sessionStorage dipakai lagi.
+  const [savedFilters] = useState(loadChartFilters);
   const initialBranch = (() => {
-    if (!cabangParam || cabangParam === 'ALL') return '';
-    const b = (masterData.branches || []).find((x) => String(x.id) === cabangParam || String(x.name).toLowerCase() === cabangParam.toLowerCase());
-    return b ? String(b.id) : '';
+    if (cabangParam) {
+      if (cabangParam === 'ALL') return '';
+      const b = (masterData.branches || []).find((x) => String(x.id) === cabangParam || String(x.name).toLowerCase() === cabangParam.toLowerCase());
+      return b ? String(b.id) : '';
+    }
+    return savedFilters.branchId || '';
   })();
   const initialSales = (() => {
-    if (!salesParam || salesParam === 'ALL') return '';
-    const pos = (positions || []).find((p) => String(p.id) === salesParam);
-    return pos ? pos.name : salesParam;
+    if (salesParam) {
+      if (salesParam === 'ALL') return '';
+      const pos = (positions || []).find((p) => String(p.id) === salesParam);
+      return pos ? pos.name : salesParam;
+    }
+    return savedFilters.salesName || '';
   })();
-  const [month, setMonth] = useState(Number.isInteger(monthParam) && monthParam >= 0 && monthParam <= 11 ? monthParam : null);
+  const initialMonth = rawMonth !== null
+    ? (Number.isInteger(monthParam) && monthParam >= 0 && monthParam <= 11 ? monthParam : null)
+    : (Number.isInteger(savedFilters.month) ? savedFilters.month : null);
+  const [month, setMonth] = useState(initialMonth);
   const [docs, setDocs] = useState([]);
   const [detailById, setDetailById] = useState(() => new Map());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [branchId, setBranchId] = useState(initialBranch);
   const [salesName, setSalesName] = useState(initialSales);
-  const [metric, setMetric] = useState('nominal');
-  const [showAvg, setShowAvg] = useState(true);
+  const [metric, setMetric] = useState(savedFilters.metric === 'pct' ? 'pct' : 'nominal');
+  const [showAvg, setShowAvg] = useState(savedFilters.showAvg !== false);
   const [reloadKey, setReloadKey] = useState(0);
+
+  // Simpan filter tiap berubah supaya tidak hilang saat pindah halaman.
+  useEffect(() => {
+    saveChartFilters({ branchId, salesName, month, metric, showAvg });
+  }, [branchId, salesName, month, metric, showAvg]);
+
+  const resetChartFilters = () => {
+    clearChartFilters();
+    setBranchId('');
+    setSalesName('');
+    setMonth(null);
+    setMetric('nominal');
+    setShowAvg(true);
+  };
 
   const positionByName = useMemo(() => new Map((positions || []).map((p) => [p.name, p])), [positions]);
 
@@ -323,6 +360,13 @@ export default function AnalisaDokumen({ positions = [], masterData = {} }) {
             <button key={id} type="button" className="seg-btn" aria-pressed={metric === id} onClick={() => setMetric(id)}>{label}</button>
           ))}
         </div>
+        <button
+          type="button"
+          onClick={resetChartFilters}
+          className="mb-0.5 inline-flex h-8 items-center gap-1 rounded-md border border-[var(--line)] bg-white px-2.5 text-[11.5px] font-semibold text-[var(--ink-2)] transition-colors hover:bg-slate-50"
+        >
+          <X size={12} aria-hidden="true" /> Reset
+        </button>
       </div>
 
       {/* Bar konteks 1 baris. */}
