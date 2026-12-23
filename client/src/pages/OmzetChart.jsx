@@ -46,7 +46,10 @@ function segments(values) {
 export function LineChart({
   labels, lines, average = null, averageLabel = '', height = 270, ariaLabel,
   highlightIndex = null, unit = 'money', showStartBand = false, onPointClick = null,
+  tooltipTitleFor = null,
 }) {
+  // Tooltip kustom: kolom yang di-hover menampilkan kartu gelap berisi nilai.
+  const [hover, setHover] = useState(null);
   const H = height;
   const P = { l: 52, r: 14, t: 16, b: 26 };
   const all = lines.flatMap((l) => l.values || [])
@@ -66,8 +69,22 @@ export function LineChart({
     return `${linePath(seg)} L${x(seg[seg.length - 1].i).toFixed(1)},${base} L${x(seg[0].i).toFixed(1)},${base} Z`;
   };
 
+  const stepX = (W - P.l - P.r) / Math.max(1, n - 1);
+  const title = (i) => (tooltipTitleFor ? tooltipTitleFor(i) : labels[i]);
+  const tipValues = hover === null ? [] : lines
+    .filter((l) => l.values?.[hover] !== null && l.values?.[hover] !== undefined && Number.isFinite(Number(l.values[hover])))
+    .map((l) => ({ label: l.tipLabel || l.label, color: l.color, value: Number(l.values[hover]) }));
+  const tipY = hover === null ? 0 : Math.min(
+    H - P.b,
+    ...lines
+      .filter((l) => l.values?.[hover] !== null && l.values?.[hover] !== undefined)
+      .map((l) => y(l.values[hover])),
+  );
+  const tipLeft = hover === null ? 0 : Math.min(86, Math.max(14, (x(hover) / W) * 100));
+
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={ariaLabel} className="w-full">
+    <div className="relative">
+    <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={ariaLabel} className="w-full" onMouseLeave={() => setHover(null)}>
       {showStartBand && (
         <g>
           <rect x={P.l} y={P.t} width={Math.max(0, x(0.5) - P.l)} height={H - P.t - P.b} fill="#F1F5F9" />
@@ -83,6 +100,12 @@ export function LineChart({
       {labels.map((label, i) => (
         <text key={`${label}-${i}`} x={x(i)} y={H - 8} textAnchor="middle" fontSize="9" fill="#7B8985">{label}</text>
       ))}
+      {hover !== null && hover !== highlightIndex && (
+        <g>
+          <rect x={x(hover) - stepX / 2} y={P.t} width={stepX} height={H - P.t - P.b} fill="#1F6B50" opacity="0.05" />
+          <line x1={x(hover)} x2={x(hover)} y1={P.t} y2={H - P.b} stroke="#1F6B50" strokeWidth="1" strokeDasharray="3 3" opacity="0.3" />
+        </g>
+      )}
       {highlightIndex !== null && highlightIndex >= 0 && highlightIndex < n && (
         <g>
           <rect x={x(highlightIndex) - 10} y={P.t} width={20} height={H - P.t - P.b} fill="#1F6B50" opacity="0.07" />
@@ -130,7 +153,41 @@ export function LineChart({
           })}
         </g>
       )))}
+      {/* Kolom transparan untuk hover per bulan. */}
+      {labels.map((_, i) => (
+        <rect
+          key={`hit-${i}`}
+          x={x(i) - stepX / 2}
+          y={P.t}
+          width={stepX}
+          height={H - P.t - P.b}
+          fill="transparent"
+          onMouseEnter={() => setHover(i)}
+          onClick={onPointClick ? () => onPointClick(i) : undefined}
+          style={onPointClick ? { cursor: 'pointer' } : undefined}
+        />
+      ))}
     </svg>
+    {hover !== null && tipValues.length > 0 && (
+      <div
+        className="pointer-events-none absolute z-10 w-max max-w-[230px] -translate-x-1/2 -translate-y-full rounded-lg bg-[#0F172A] px-3 py-2 text-white shadow-xl"
+        style={{ left: `${tipLeft}%`, top: `${Math.max(10, (tipY / H) * 100)}%` }}
+        role="status"
+      >
+        <p className="text-[11.5px] font-bold">{title(hover)}</p>
+        {tipValues.map((t) => (
+          <p key={t.label} className="mt-1 flex items-center gap-1.5 text-[10.5px] text-slate-300">
+            <span className="inline-block h-2 w-2 shrink-0 rounded-full" style={{ background: t.color }} aria-hidden="true" />
+            <span className="flex-1">{t.label}</span>
+            <span className="font-bold text-white">{fmt(t.value)}</span>
+          </p>
+        ))}
+        {onPointClick && (
+          <p className="mt-1 text-[9.5px] font-semibold text-emerald-400">Klik titik untuk buka Dokumen Tersimpan</p>
+        )}
+      </div>
+    )}
+    </div>
   );
 }
 
@@ -420,7 +477,8 @@ export default function AnalisaDokumen({ positions = [], masterData = {} }) {
               ]} />
               <LineChart
                 labels={CONTINUOUS_LABELS}
-                lines={[{ label: String(year), color: '#047857', values: continuous }]}
+                lines={[{ label: String(year), tipLabel: `${salesName ? 'Omzet' : 'Total Omzet'} ${year}`, color: '#047857', values: continuous }]}
+                tooltipTitleFor={(i) => (i === 0 ? `Desember ${year - 1}` : i === 13 ? `Januari ${year + 1}` : `${MONTHS_FULL[i - 1]} ${year}`)}
                 average={avg.value}
                 averageLabel={avg.value !== null ? `Rata-rata ${year - 1}: ${shortMoney(avg.value)} (${avg.count} bln)` : ''}
                 unit={unit}
@@ -443,9 +501,10 @@ export default function AnalisaDokumen({ positions = [], masterData = {} }) {
               <LineChart
                 labels={MONTHS_SHORT}
                 lines={[
-                  { label: String(year), color: '#047857', values: thisYear, area: true },
-                  ...(has2025 ? [{ label: String(year - 1), color: '#64748B', values: lastYear, dashed: true }] : []),
+                  { label: String(year), tipLabel: `${salesName ? 'Omzet' : 'Total Omzet'} ${year}`, color: '#047857', values: thisYear, area: true },
+                  ...(has2025 ? [{ label: String(year - 1), tipLabel: `${salesName ? 'Omzet' : 'Total Omzet'} ${year - 1}`, color: '#64748B', values: lastYear, dashed: true }] : []),
                 ]}
+                tooltipTitleFor={(i) => `${MONTHS_FULL[i]} ${year}`}
                 unit={unit}
                 highlightIndex={month}
                 onPointClick={onMonthPoint}
