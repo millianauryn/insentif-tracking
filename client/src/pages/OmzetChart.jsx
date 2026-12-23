@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import ComboSelect from '../components/ComboSelect';
 import { Button } from '../components/ui/button';
@@ -12,7 +13,7 @@ const W = 760;
 
 // Grafik garis sederhana (SVG): sumbu Y nominal, sumbu X label bulan.
 // lines: [{ color, values, label, dashed? }]; dashedAt = garis putus-putus horizontal.
-export function LineChart({ labels, lines, dashedAt = null, dashedLabel = '', height = 180, ariaLabel }) {
+export function LineChart({ labels, lines, dashedAt = null, dashedLabel = '', height = 180, ariaLabel, highlightIndex = null }) {
   const H = height;
   const P = { l: 46, r: 12, t: 12, b: 24 };
   const all = [...lines.flatMap((l) => l.values), ...(dashedAt ? [dashedAt] : [])].map(Number).filter(Number.isFinite);
@@ -34,6 +35,12 @@ export function LineChart({ labels, lines, dashedAt = null, dashedLabel = '', he
       {labels.map((label, i) => (
         <text key={`${label}-${i}`} x={x(i)} y={H - 8} textAnchor="middle" fontSize="9" fill="#7B8985">{label}</text>
       ))}
+      {highlightIndex !== null && highlightIndex >= 0 && highlightIndex < n && (
+        <g>
+          <rect x={x(highlightIndex) - 10} y={P.t} width={20} height={H - P.t - P.b} fill="#1F6B50" opacity="0.07" />
+          <line x1={x(highlightIndex)} x2={x(highlightIndex)} y1={P.t} y2={H - P.b} stroke="#1F6B50" strokeWidth="1" strokeDasharray="3 3" opacity="0.45" />
+        </g>
+      )}
       {dashedAt !== null && (
         <g>
           <line x1={P.l} x2={W - P.r} y1={y(dashedAt)} y2={y(dashedAt)} stroke="#B45309" strokeWidth="1.5" strokeDasharray="6 5" />
@@ -85,12 +92,16 @@ function Legend({ items }) {
 
 export default function OmzetChart({ positions = [], masterData = {} }) {
   const year = new Date().getFullYear();
+  const [searchParams] = useSearchParams();
+  // Filter awal dari URL (dipakai tombol "Kembali ke Grafik").
+  const monthParam = Number(searchParams.get('month'));
+  const highlightMonth = Number.isInteger(monthParam) && monthParam >= 0 && monthParam <= 11 ? monthParam : null;
   const [docs, setDocs] = useState([]);
   const [detailById, setDetailById] = useState(() => new Map());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [branchId, setBranchId] = useState('');
-  const [salesName, setSalesName] = useState('');
+  const [branchId, setBranchId] = useState(searchParams.get('cabang') || '');
+  const [salesName, setSalesName] = useState(searchParams.get('sales') || '');
   const [reloadKey, setReloadKey] = useState(0);
 
   const positionByName = useMemo(() => new Map((positions || []).map((p) => [p.name, p])), [positions]);
@@ -210,6 +221,7 @@ export default function OmzetChart({ positions = [], masterData = {} }) {
               dashedAt={lastYearAvg || null}
               dashedLabel="rata-rata lalu"
               ariaLabel={`Tren omzet ${year} dengan garis rata-rata omzet ${year - 1}`}
+              highlightIndex={highlightMonth !== null ? highlightMonth + 1 : null}
             />
           </section>
 
@@ -227,6 +239,7 @@ export default function OmzetChart({ positions = [], masterData = {} }) {
                 { label: String(year), color: '#B42318', values: thisYear },
               ]}
               ariaLabel={`Perbandingan omzet bulanan ${year - 1} dan ${year}`}
+              highlightIndex={highlightMonth}
             />
           </section>
         </div>

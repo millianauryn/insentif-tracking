@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useState, useRef, useCallback } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { useToast } from '../components/Toast';
@@ -15,7 +15,7 @@ import ComboSelect from '../components/ComboSelect';
 import { downloadExcel, errMsg, getDocument, getDocumentHistory } from '../api';
 import ListPager from '../components/ListPager';
 import { canCreateDocument } from '../access';
-import { Search, ChevronLeft, ChevronRight, Plus, Loader2, FolderOpen, Download, SlidersHorizontal, X, Calendar, MapPin, Package, Building2 } from 'lucide-react';
+import { Search, ChevronLeft, ChevronRight, Plus, Loader2, FolderOpen, Download, SlidersHorizontal, X, Calendar, MapPin, Package, Building2, ArrowLeft, ChartLine } from 'lucide-react';
 
 const parseMoney = (v) => { if (!v && v !== 0) return null; const n = Number(v); return Number.isFinite(n) ? n : null; };
 const pctOf = (a, t) => (Number(t) > 0 ? (Number(a) / Number(t)) * 100 : 0);
@@ -611,8 +611,21 @@ export default function Insetif({
   const { user } = useAuth();
   const isDraft = (s) => String(s).toLowerCase() !== 'final';
   const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
   const nameParam = searchParams.get('name') || '';
   const openDocParam = searchParams.get('openDoc') || '';
+  // Asal drill-down dibawa lewat URL supaya tahan refresh:
+  // origin=dashboard (dari Grafik Total) atau origin=analisa (dari grafik sales).
+  const originParam = searchParams.get('origin');
+  const drillOrigin = originParam ? {
+    from: originParam === 'dashboard' ? 'dashboard' : 'analisa',
+    cabang: searchParams.get('cabang') || '',
+    salesId: searchParams.get('salesId') || '',
+    salesName: searchParams.get('salesName') || '',
+    periodeLabel: searchParams.get('periode') || '',
+    divisi: searchParams.get('divisi') || '',
+    jabatan: searchParams.get('jabatan') || '',
+  } : null;
 
   // Filter states
   // Filter bertahan saat pindah halaman (sessionStorage per tab); hanya tombol
@@ -897,6 +910,78 @@ export default function Insetif({
   const canEditDoc = !!activeDoc && ['officer', 'superadmin'].includes(user?.role);
   const canCreateDoc = canCreateDocument(user);
 
+  // Buka grafik individual untuk satu dokumen (dipakai tombol kembali dan banner).
+  const openSalesChart = (doc) => {
+    if (!doc) return;
+    const pos = positionByName.get(doc.salesman);
+    const bid = positionBranchId(pos, positions);
+    const month = Math.max(0, Number(String(doc.period || '').slice(5, 7)) - 1);
+    const q = new URLSearchParams({ sales: doc.salesman || '', month: String(Number.isFinite(month) ? month : 0) });
+    if (bid) q.set('cabang', String(bid));
+    navigate(`/grafik?${q.toString()}`);
+  };
+
+  // Tombol "Kembali ke Grafik", 4 prioritas:
+  // 1) dari Dashboard -> grafik total; 2) dokumen aktif -> grafik sales+bulan;
+  // 3) asal analisa -> grafik dengan cabang/sales asal; 4) fallback grafik.
+  const backToGrafik = () => {
+    if (drillOrigin?.from === 'dashboard') {
+      const q = new URLSearchParams({ openTotalChart: '1' });
+      if (drillOrigin.cabang) q.set('cabang', drillOrigin.cabang);
+      if (drillOrigin.divisi) q.set('divisi', drillOrigin.divisi);
+      if (drillOrigin.jabatan) q.set('jabatan', drillOrigin.jabatan);
+      navigate(`/grafik?${q.toString()}`);
+      return;
+    }
+    if (activeDoc) { openSalesChart(activeDoc); return; }
+    if (drillOrigin?.from === 'analisa') {
+      const q = new URLSearchParams();
+      if (drillOrigin.cabang) q.set('cabang', drillOrigin.cabang);
+      if (drillOrigin.salesName) q.set('sales', drillOrigin.salesName);
+      navigate(`/grafik${q.toString() ? `?${q.toString()}` : ''}`);
+      return;
+    }
+    navigate('/grafik');
+  };
+  const backLabel = drillOrigin?.from === 'dashboard' ? 'Kembali ke Grafik Total' : 'Kembali ke Grafik';
+  const backTitle = drillOrigin?.from === 'dashboard'
+    ? 'Kembali ke Grafik Total seluruh sales di Dashboard'
+    : activeDoc
+      ? `Kembali ke grafik ${activeDoc.salesman || 'sales'} (${docPeriodLabel(activeDoc)})`
+      : 'Kembali ke grafik Analisa Dokumen';
+  const backButton = (extra = '') => (
+    <button
+      type="button"
+      onClick={backToGrafik}
+      title={backTitle}
+      aria-label={backTitle}
+      className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-emerald-600 bg-white px-3 text-[12.5px] font-semibold text-emerald-800 shadow-sm transition-colors hover:bg-emerald-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 ${extra}`}
+    >
+      <ArrowLeft size={14} aria-hidden="true" />
+      <ChartLine size={14} aria-hidden="true" />
+      {backLabel}
+    </button>
+  );
+  const drillBanner = drillOrigin ? (
+    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-200 bg-emerald-50 px-4 py-1.5 text-[11.5px] text-emerald-900">
+      <span className="inline-flex min-w-0 items-center gap-1.5">
+        <ChartLine size={13} aria-hidden="true" />
+        <span className="truncate">
+          Dari {drillOrigin.from === 'dashboard' ? 'Grafik Total Dashboard' : 'grafik sales'}
+          {drillOrigin.periodeLabel ? ` · ${drillOrigin.periodeLabel}` : ''}
+        </span>
+      </span>
+      <button
+        type="button"
+        disabled={drillOrigin.from === 'dashboard' && !activeDoc}
+        onClick={() => (drillOrigin.from === 'dashboard' ? openSalesChart(activeDoc) : navigate('/dashboard'))}
+        className="rounded-md border border-emerald-300 bg-white px-2 py-0.5 font-semibold text-emerald-800 transition-colors hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        {drillOrigin.from === 'dashboard' ? 'Grafik Sales Ini' : 'Dashboard'}
+      </button>
+    </div>
+  ) : null;
+
   // History: show CREATE entry
   const lastEdit = (historyData || []).find((h) => String(h.action).toUpperCase().includes('CREATE')) || (historyData || [])[0] || null;
   const formatHistoryStamp = (value) => {
@@ -938,6 +1023,7 @@ export default function Insetif({
                 </p>
               </div>
               <div className="flex items-center gap-2 flex-shrink-0">
+                {backButton()}
                 <Button
                   variant="outline"
                   size="sm"
@@ -984,6 +1070,8 @@ export default function Insetif({
             />
           </div>
         </header>
+
+        {drillBanner}
 
         {/* Main Content: Sidebar + Detail (Master-Detail) */}
         <main className="flex-1 flex min-h-0">
@@ -1222,6 +1310,7 @@ export default function Insetif({
               </p>
             </div>
             <div className="flex flex-wrap gap-2 w-full">
+              {backButton('flex-1 justify-center')}
               <Button
                 variant="outline"
                 size="sm"
@@ -1252,6 +1341,8 @@ export default function Insetif({
               )}
             </div>
           </div>
+
+          {drillBanner}
 
           {/* Filters Mobile */}
           <div className="p-4 border-b border-[var(--line)]" role="search" aria-label="Filter dokumen">

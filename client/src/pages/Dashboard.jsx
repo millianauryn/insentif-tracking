@@ -251,8 +251,17 @@ export default function Dashboard({ documents = [], user, positions = [], master
 
   // Klik sel bulan di matriks: bulan berdokumen membuka rinciannya di halaman Analisa Dokumen,
   // bulan kosong langsung membuka form dokumen baru.
-  const selectMatrixDoc = (doc) => navigate(`/insetif?openDoc=${doc.id}`);
-  const selectEmptyMonth = () => { if (user?.role === 'observer') navigate('/insetif'); else onNewDoc?.(); };
+  // Asal drill-down ikut di URL agar tombol "Kembali ke Grafik" tahu tujuannya
+  // (dan tetap benar setelah refresh).
+  const drillQuery = () => {
+    const q = new URLSearchParams({ origin: 'dashboard' });
+    if (branchId) q.set('cabang', String(branchId));
+    if (divisiFilter.length) q.set('divisi', divisiFilter.join(','));
+    if (jabatanFilter !== 'all') q.set('jabatan', jabatanFilter);
+    return q.toString();
+  };
+  const selectMatrixDoc = (doc) => navigate(`/insetif?openDoc=${doc.id}&${drillQuery()}`);
+  const selectEmptyMonth = () => { if (user?.role === 'observer') navigate(`/insetif?${drillQuery()}`); else onNewDoc?.(); };
   const matrixCellBtn = (monthLabel, content, onClick, hint) => (
     <button
       type="button"
@@ -277,7 +286,7 @@ export default function Dashboard({ documents = [], user, positions = [], master
           <p>Ringkasan dokumen, kriteria insentif, dan struktur tim.</p>
         </div>
         <div className="page-head-actions">
-          <Link className={cn(buttonVariants({ variant: 'outline' }), 'h-8 px-3 text-[12.5px]')} to="/insetif">Semua dokumen</Link>
+          <Link className={cn(buttonVariants({ variant: 'outline' }), 'h-8 px-3 text-[12.5px]')} to={`/insetif?${drillQuery()}`}>Semua dokumen</Link>
           {canCreateDoc && (
             <Button onClick={onNewDoc} className="h-8 px-3 text-[12.5px]">
               <Plus size={15} />Tambah Dokumen
