@@ -1,29 +1,29 @@
 ﻿@import "tailwindcss";
 @import "tw-animate-css";
-@import "shadcn/tailwind.css";
 
 @custom-variant dark (&:is(.dark *));
 
 @theme {
   --font-sans: 'Inter', ui-sans-serif, system-ui, sans-serif;
-  --color-canvas: #F5F6F3;
-  --color-ink-400: #8A9BA8;
-  --color-ink-500: #6B7B8A;
-  --color-ink-600: #4A5A68;
-  --color-ink-700: #2E3B47;
-  --color-ink-900: #1A2530;
-  --color-brand-50: #F4F4F4;
-  --color-brand-100: #F5F6F3;
-  --color-brand-200: #D3D9DF;
-  --color-brand-500: #9DBBAE;
-  --color-brand-600: #9DBBAE;
-  --color-brand-700: #7EA796;
-  --color-brand-800: #5F8A78;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --color-canvas: #F3F5F4;
+  --color-ink-400: #66736E;
+  --color-ink-500: #5E6C67;
+  --color-ink-600: #46524E;
+  --color-ink-700: #2E3A36;
+  --color-ink-900: #131A17;
+  --color-brand-50: #F0F5F2;
+  --color-brand-100: #E5EEEA;
+  --color-brand-200: #C9DAD2;
+  --color-brand-500: #3E8A6E;
+  --color-brand-600: #327A60;
+  --color-brand-700: #276A52;
+  --color-brand-800: #1D5A45;
   /* Warna tombol solid — satu sumber untuk shadcn Button + legacy .button.primary/.btn-brand */
-  --color-action: #5C786C;
-  --color-action-hover: #7EA796;
-  --shadow-card: 0 1px 2px rgba(16, 24, 40, 0.04), 0 8px 24px -12px rgba(16, 24, 40, 0.12);
-  --shadow-pop: 0 12px 40px -12px rgba(16, 24, 40, 0.25);
+  --color-action: #1F6B50;
+  --color-action-hover: #175640;
+  --shadow-card: 0 1px 1px rgba(16, 24, 40, 0.03), 0 4px 12px -8px rgba(16, 24, 40, 0.10);
+  --shadow-pop: 0 8px 28px -10px rgba(16, 24, 40, 0.22);
   --animate-fadeUp: fadeUp 0.25s ease-out both;
 
   @keyframes fadeUp {
@@ -41,8 +41,8 @@
 @layer base {
   :root {
     font-family: Inter, sans-serif;
-    color: #1A2530;
-    background: #F5F6F3;
+    color: #131A17;
+    background: #F3F5F4;
     font-synthesis: none;
     text-rendering: optimizeLegibility;
     -webkit-font-smoothing: antialiased;
@@ -54,26 +54,64 @@
   body {
     margin: 0;
     min-width: 320px;
-    font-size: 14px;
-    line-height: 1.5;
-    background: #F5F6F3;
+    font-size: 13px;
+    line-height: 1.45;
+    background: #F3F5F4;
     @apply bg-background text-foreground;
   }
   button,
   input,
-  select {
+  select,
+  textarea {
     font: inherit;
   }
+  /* Satu aturan affordance: semua kontrol aktif bertangan, yang mati menolak. */
   button,
-  select {
+  select,
+  summary,
+  a[href],
+  label[for],
+  [role='button'],
+  [role='tab'],
+  [role='switch'],
+  input[type='checkbox'],
+  input[type='radio'] {
     cursor: pointer;
+  }
+  button:disabled,
+  select:disabled,
+  input:disabled,
+  [aria-disabled='true'] {
+    cursor: not-allowed;
   }
   button:focus-visible,
   input:focus-visible,
   select:focus-visible,
-  a:focus-visible {
-    outline: 3px solid rgba(18, 136, 115, 0.35);
+  textarea:focus-visible,
+  a:focus-visible,
+  [role='button']:focus-visible {
+    outline: 3px solid rgba(31, 107, 80, 0.4);
     outline-offset: 2px;
+  }
+  /* Motion hanyalah petunjuk fungsi; matikan bila pengguna memintanya. */
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+  /* Di layar sentuh, kontrol naik ke tap target 44px; desktop tetap padat. */
+  @media (pointer: coarse) {
+    button,
+    [role='button'],
+    select,
+    input:not([type='checkbox']):not([type='radio']) {
+      min-height: 44px;
+    }
   }
   h1,
   h2,
@@ -100,8 +138,8 @@
 @layer components {
   .panel {
     background: #fff;
-    border-radius: 1rem;
-    border: 1px solid rgba(226, 232, 240, 0.8);
+    border-radius: 12px;
+    border: 1px solid var(--line);
     box-shadow: var(--shadow-card); /* taste-skill-ignore: .panel only wraps overlays (Modal, Toast) */
   }
   .btn {
@@ -109,9 +147,9 @@
     align-items: center;
     justify-content: center;
     gap: 8px;
-    border-radius: 12px;
-    padding: 10px 16px;
-    font-size: 14px;
+    border-radius: var(--radius-control);
+    padding: 8px 14px;
+    font-size: 13px;
     font-weight: 600;
     border: 0;
     cursor: pointer;
@@ -229,38 +267,38 @@
 }
 
 :root {
-  --background: #F5F6F3;
-  --foreground: #1A2530;
+  --background: #F3F5F4;
+  --foreground: #131A17;
   --card: #ffffff;
-  --card-foreground: #1A2530;
+  --card-foreground: #131A17;
   --popover: #ffffff;
-  --popover-foreground: #1A2530;
-  --primary: #9DBBAE;
+  --popover-foreground: #131A17;
+  --primary: #1F6B50;
   --primary-foreground: #ffffff;
-  --secondary: #F4F4F4;
-  --secondary-foreground: #1A2530;
-  --muted: #F4F4F4;
-  --muted-foreground: #6B7B8A;
-  --accent: #F5F6F3;
-  --accent-foreground: #5F8A78;
+  --secondary: #EEF2F0;
+  --secondary-foreground: #131A17;
+  --muted: #EEF2F0;
+  --muted-foreground: #5E6C67;
+  --accent: #F0F5F2;
+  --accent-foreground: #1D5A45;
   --destructive: oklch(0.577 0.245 27.325);
-  --border: #D3D9DF;
-  --input: #D3D9DF;
-  --ring: #9DBBAE;
-  --chart-1: #9DBBAE;
-  --chart-2: #7EA796;
-  --chart-3: #F5F6F3;
-  --chart-4: #D3D9DF;
-  --chart-5: #5F8A78;
-  --radius: 9px;
-  --sidebar: #F5F6F3;
-  --sidebar-foreground: #1A2530;
-  --sidebar-primary: #9DBBAE;
+  --border: #D5DEDA;
+  --input: #D5DEDA;
+  --ring: #3E8A6E;
+  --chart-1: #3E8A6E;
+  --chart-2: #276A52;
+  --chart-3: #C9DAD2;
+  --chart-4: #7B8985;
+  --chart-5: #1D5A45;
+  --radius: 6px;
+  --sidebar: #F3F5F4;
+  --sidebar-foreground: #131A17;
+  --sidebar-primary: #1F6B50;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #F4F4F4;
-  --sidebar-accent-foreground: #5F8A78;
-  --sidebar-border: #D3D9DF;
-  --sidebar-ring: #0f6b58;
+  --sidebar-accent: #EEF2F0;
+  --sidebar-accent-foreground: #1D5A45;
+  --sidebar-border: #D5DEDA;
+  --sidebar-ring: #1F6B50;
 
   /* Token aplikasi (satu sumber; App.css hanya memakai) */
   --navy: #26332D;
@@ -273,12 +311,17 @@
   --subtle: #5E6C67;
   --ink-2: #46524E;
   --ink-3: #66736E;
+  /* Alias token lama yang masih dipakai JSX sebagai arbitrary value. */
+  --bg: #F3F5F4;
   --ink: #131A17;
   --ink-soft: #EEF2F0;
   --line-soft: #EDF1EF;
   --link: #1F6B50;
   --primary-soft: #F0F5F2;
-  --bg: #F3F5F4;
+  --shadow: 0 1px 2px rgba(16, 24, 20, 0.05), 0 10px 30px -18px rgba(16, 24, 20, 0.20);
+  --shadow-md: 0 12px 32px -12px rgba(16, 24, 20, 0.22);
+  --shadow-sm: 0 1px 3px rgba(16, 24, 20, 0.10);
+  --tone: #9FB0A8;
   --blue: #1F6B50;
   --blue-soft: #F0F5F2;
   --blue-tint: #E5EEEA;
@@ -299,10 +342,6 @@
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --radius-card: 10px;
   --radius-control: 6px;
-  --shadow: 0 1px 2px rgba(16, 24, 20, 0.05), 0 10px 30px -18px rgba(16, 24, 20, 0.20);
-  --shadow-md: 0 12px 32px -12px rgba(16, 24, 20, 0.22);
-  --shadow-sm: 0 1px 3px rgba(16, 24, 20, 0.10);
-  --tone: #9FB0A8;
   --z-dropdown: 30;
   --z-sidebar: 30;
   --z-overlay: 40;
