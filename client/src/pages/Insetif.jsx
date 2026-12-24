@@ -1347,9 +1347,9 @@ export default function Insetif({
         <section className="card bg-white border border-[var(--line)] rounded-[var(--radius)] shadow-[var(--shadow)] overflow-hidden" aria-labelledby="page-title-mobile">
           <div className="flex flex-col items-start justify-between gap-3 p-4 border-b border-[var(--line)]">
             <div>
-              <h1 id="page-title-mobile" className="text-[clamp(19px,2.2vw,22px)] font-bold tracking-[-0.015em] leading-[1.3]">
+              <h2 id="page-title-mobile" className="text-[clamp(19px,2.2vw,22px)] font-bold tracking-[-0.015em] leading-[1.3]">
                 Dokumen Tersimpan
-              </h1>
+              </h2>
               <p className="mt-1 text-[13px] text-[var(--ink-2)] leading-[1.5]">
                 Cari, filter, dan buka dokumen lama untuk dilanjutkan.
               </p>

@@ -545,6 +545,8 @@ input, select, textarea { font-size: 12.5px; min-height: 32px; }
 .div-tag.divisi-tag .chip-dot { border-radius: 1px; }
 .filter-chip.div-chip { border-radius: 4px; }
 .doc-divisi-tag { margin-top: 3px; }
+/* Label sebaris (checkbox + teks) dikecualikan dari aturan label form global. */
+label.inline-flex { display: inline-flex; align-items: center; gap: 4px; }
 .chip-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; }
 .filter-chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 999px; background: #fff; color: var(--subtle); font-size: 11px; font-weight: 600; cursor: pointer; }
 .filter-chip:hover { border-color: #b8c9c1; }

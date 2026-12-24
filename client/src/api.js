@@ -71,12 +71,28 @@ export async function apiRequest(path, options = {}) {
 }
 
 export async function downloadExcel(ids) {
-  const res = await fetch(buildUrl('/api/documents/export-excel'), {
+  const csrfHeaders = { 'Content-Type': 'application/json', ...(getCookie('csrf_token') ? { 'X-CSRF-Token': getCookie('csrf_token') } : {}) };
+  let res = await fetch(buildUrl('/api/documents/export-excel'), {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...(getCookie('csrf_token') ? { 'X-CSRF-Token': getCookie('csrf_token') } : {}) },
+    headers: csrfHeaders,
     credentials: 'include',
-    body: JSON.stringify({ ids }),
+    body: JSON.stringify({ ids, async: ids.length > 20 }),
   });
+  // Export besar berjalan di antrean server: tunggu selesai lalu unduh hasilnya.
+  if (res.status === 202) {
+    const { jobId } = await res.json().catch(() => ({}));
+    if (!jobId) throw new Error('Export gagal dimulai');
+    let done = false;
+    for (let i = 0; i < 90 && !done; i += 1) {
+      await new Promise((r) => setTimeout(r, 800));
+      const st = await fetch(buildUrl(`/api/documents/export-excel/jobs/${jobId}`), { credentials: 'include' });
+      const body = await st.json().catch(() => null);
+      if (body?.status === 'done') done = true;
+      else if (body?.status === 'failed') throw new Error(body?.error?.message || 'Export gagal');
+    }
+    if (!done) throw new Error('Export timeout, coba lagi beberapa saat lagi');
+    res = await fetch(buildUrl(`/api/documents/export-excel/jobs/${jobId}/download`), { credentials: 'include' });
+  }
   if (!res.ok) {
     let body = null;
     try { body = await res.json(); } catch { body = null; }
@@ -227,7 +243,83 @@ export function getPageAccess() {
   return apiRequest('/api/page-access')
 }
 
-// Upload file laporan insentif (.xlsx) dan kembalikan nilai siap isi form.
+// Import batch: satu file Excel berisi banyak sheet sales.
+// Nama sheet dikirim base64(JSON) agar sampai utuh lewat multipart.
+const toB64Json = (list) => {
+  const bytes = new TextEncoder().encode(JSON.stringify(list || []))
+  let bin = ''
+  for (const b of bytes) bin += String.fromCharCode(b)
+  return btoa(bin)
+}
+
+export async function importIncentiveExcel(file, sheets, formatId, overwrite = []) {
+  const form = new FormData()
+  form.append('file', file)
+  form.append('format_id', String(formatId))
+  form.append('sheets_b64', toB64Json(sheets))
+  form.append('overwrite_b64', toB64Json(overwrite))
+  const csrf = getCookie('csrf_token')
+  const res = await fetch(buildUrl('/api/documents/import-excel'), {
+    method: 'POST',
+    headers: csrf ? { 'X-CSRF-Token': csrf } : {},
+    credentials: 'include',
+    body: form,
+  })
+  let body = null
+  try { body = await res.json() } catch { body = null }
+  if (!res.ok) {
+    const error = new Error(body?.error?.message || 'Gagal mengimport Excel')
+    error.response = { status: res.status, data: body || {} }
+    throw error
+  }
+  return body
+}
+
+// Parse penuh satu sheet (data golongan+kriteria) untuk tombol Muat.
+export async function parseSheetExcel(file, sheetName) {
+  const form = new FormData()
+  form.append('file', file)
+  form.append('sheet', sheetName)
+  const csrf = getCookie('csrf_token')
+  const res = await fetch(buildUrl('/api/documents/parse-sheet'), {
+    method: 'POST',
+    headers: csrf ? { 'X-CSRF-Token': csrf } : {},
+    credentials: 'include',
+    body: form,
+  })
+  let body = null
+  try { body = await res.json() } catch { body = null }
+  if (!res.ok) {
+    const error = new Error(body?.error?.message || 'Gagal membaca sheet Excel')
+    error.response = { status: res.status, data: body || {} }
+    throw error
+  }
+  return body
+}
+
+// Grid sel asli satu sheet untuk pane preview popup pemilih sheet.
+export async function previewIncentiveSheet(file, sheetName) {
+  const form = new FormData()
+  form.append('file', file)
+  form.append('sheet', sheetName)
+  const csrf = getCookie('csrf_token')
+  const res = await fetch(buildUrl('/api/documents/preview-excel'), {
+    method: 'POST',
+    headers: csrf ? { 'X-CSRF-Token': csrf } : {},
+    credentials: 'include',
+    body: form,
+  })
+  let body = null
+  try { body = await res.json() } catch { body = null }
+  if (!res.ok) {
+    const error = new Error(body?.error?.message || 'Gagal membaca preview Excel')
+    error.response = { status: res.status, data: body || {} }
+    throw error
+  }
+  return body
+}
+
+// Upload file laporan insentif (.xlsx) dan kembalikan semua sheet siap isi form.
 export async function parseIncentiveExcel(file) {
   const form = new FormData()
   form.append('file', file)

@@ -34,3 +34,6 @@ skills-lock.json
 
 # Arsip lokal, bukan kode aktif (backend lama pensiun 2026-12-16)
 server/
+
+backups/db/
+backups/*.sql*

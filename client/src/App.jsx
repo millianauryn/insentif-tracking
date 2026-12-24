@@ -4,7 +4,7 @@ import { useAuth } from './context/AuthContext';
 import { useToast } from './components/Toast';
 import Layout from './components/Layout';
 import Login from './pages/Login';
-import { listUsers, listCriteria, listDocumentFormats, listDocuments, listMasterData, listPositions, errMsg, createDocument, updateDocument, deleteDocument, getDocument } from './api';
+import { listUsers, listCriteria, listDocumentFormats, listDocuments, listMasterData, listPositions, errMsg, createDocument, updateDocument, deleteDocument, getDocument, importIncentiveExcel } from './api';
 import { toApiPeriod, fromApiPeriod, currentPeriodLabel } from './lib/period';
 import { canManageAdmin, firstDocumentPage, firstOpenPage } from './access';
 import NoAccess from './components/NoAccess';
@@ -71,6 +71,16 @@ function App() {
     computeInsentifTotal,
     makeRow,
   } = useDocumentState();
+
+  // Daftar dokumen dimuat sekali saat masuk; halaman Analisa memakainya.
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    listDocuments()
+      .then(({ documents: next }) => { if (!cancelled && next) setDocuments(next); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [user, setDocuments]);
 
   // --- Master data state from hook ---
   const {
@@ -273,6 +283,29 @@ function App() {
     if (parsed.insentif_total != null) setInsentifTotal(parsed.insentif_total);
   }, [setSales, setPeriod, setGolonganRows, setCriteriaRows, setInsentifTotal, makeRow]);
 
+  // Import batch Excel multi-sheet: server menyimpan tiap sheet sales terpilih.
+  const importExcelBatch = useCallback(async (file, sheetNames, overwrite = []) => {
+    // Format dokumen bisa belum dipilih di form kosong: pakai format aktif pertama.
+    let formatId = documentFormatId;
+    if (!formatId) {
+      const { formats } = await listDocumentFormats();
+      formatId = (formats || []).find((f) => f.name === 'Sales')?.id || formats?.[0]?.id;
+    }
+    if (!formatId) {
+      toast('error', 'Format dokumen belum tersedia.');
+      return { report: [] };
+    }
+    const res = await importIncentiveExcel(file, sheetNames, formatId, overwrite);
+    const report = res.report || [];
+    const ok = report.filter((r) => r.action === 'created' || r.action === 'overwritten').length;
+    const failed = report.filter((r) => r.action === 'failed');
+    const { documents: next } = await listDocuments();
+    setDocuments(next);
+    if (ok) toast('success', `${ok} dokumen berhasil diimport.`);
+    if (failed.length) toast('error', `${failed.length} sheet gagal, mis. ${failed[0].sheet}: ${failed[0].error}`);
+    return res;
+  }, [documentFormatId, toast]);
+
   const cancelEdit = useCallback(() => {
     setDocumentId(null);
     setDocumentStatus('');
@@ -297,6 +330,7 @@ function App() {
           onCreate={saveDraft}
           onUpdate={updateDraft}
           onImportExcel={applyParsedExcel}
+          onImportSheets={importExcelBatch}
           onLoad={loadDocument}
           onCancel={cancelEdit}
           onDelete={removeDocument}

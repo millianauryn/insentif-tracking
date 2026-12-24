@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import ExcelJS from 'exceljs';
-import { parseIncentiveWorkbook } from './excel-import.ts';
+import { parseIncentiveWorkbook, parseWorkbookSheet, previewSheetGrid, divisionFromSalesman } from './excel-import.ts';
 
 // Workbook tiruan berformat sama dengan laporan insentif asli.
 function sampleWorkbook(): ExcelJS.Workbook {
@@ -14,7 +14,7 @@ function sampleWorkbook(): ExcelJS.Workbook {
   ws.getCell('A7').value = 'GOLONGAN';
   ws.getCell('B7').value = 'TARGET';
   ws.getCell('A8').value = 'PULAU BARU';
-  ws.getCell('A8').fill = { type: 'pattern', pattern: 'solid', fgColor: { theme: 5, tint: 0.4 } };
+  ws.getCell('A8').fill = { type: 'pattern', pattern: 'solid', fgColor: { theme: 5, tint: 0.4 } as any };
   ws.getCell('A9').value = 'PULAU BARU';
   for (const c of ['B', 'C', 'D', 'E']) ws.getCell(`${c}9`).value = 'PULAU BARU';
   ws.getCell('A10').value = 'PERMEN TANGO';
@@ -89,5 +89,59 @@ describe('parseIncentiveWorkbook', () => {
     // 0.6328125 -> 63.28125 -> dibulatkan KE ATAS 2 desimal = 63.29
     expect(call).toMatchObject({ target_value: null, achievement_value: null, percentage_value: 63.29 });
     expect(p.insentif_total).toBe(486819.23);
+  });
+});
+
+describe('divisionFromSalesman', () => {
+  it('memetakan prefix PBJ/LIJ/PIJ ke nama divisi perusahaan', () => {
+    expect(divisionFromSalesman('PBJ-NAFISAH')).toEqual({ code: 'PBJ', name: 'PULAU BARU JAYA' });
+    expect(divisionFromSalesman('LIJ-BUDI PRASETYO')).toEqual({ code: 'LIJ', name: 'LAUT INDAH JAYA' });
+    expect(divisionFromSalesman('PIJ-DEWI')).toEqual({ code: 'PIJ', name: 'PULAU INDAH JAYA' });
+    expect(divisionFromSalesman('lij-dani')).toEqual({ code: 'LIJ', name: 'LAUT INDAH JAYA' });
+    expect(divisionFromSalesman('DANIKA')).toBeNull();
+    expect(divisionFromSalesman('LIPB51-AYIK')).toBeNull();
+    expect(divisionFromSalesman('')).toBeNull();
+    expect(divisionFromSalesman(null)).toBeNull();
+  });
+});
+
+describe('parseWorkbookSheet', () => {
+  it('memberikan parse penuh satu sheet dan null untuk nama tak dikenal', () => {
+    const wb = sampleWorkbook();
+    const s = parseWorkbookSheet(wb, 'Sheet1')!;
+    expect(s.type).toBe('sales');
+    expect(s.salesman).toBe('PBJ-ADITYA');
+    expect(s.golongan_rows.length).toBeGreaterThan(0);
+    expect(parseWorkbookSheet(wb, 'TIDAKADA')).toBeNull();
+  });
+});
+
+describe('previewSheetGrid', () => {
+  it('memberikan sel asli dengan warna dan membuang baris/kolom kosong di ujung', () => {
+    const wb = sampleWorkbook();
+    // Fill argb langsung (fill tema workbook tidak punya argb -> null).
+    wb.getWorksheet('Sheet1')!.getCell('A8').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFF2CC' } };
+    // Baris label saja tanpa angka harus disembunyikan dari preview.
+    wb.getWorksheet('Sheet1')!.getCell('A30').value = 'BRAND KOSONG TANPA NILAI';
+    const rows = previewSheetGrid(wb.getWorksheet('Sheet1')!);
+    expect(rows[0].r).toBe(1);
+    expect(rows[0].cells[0]).toMatchObject({ v: 'PERHITUNGAN  INSENTIVE' });
+    // Baris seksi/total tanpa angka (divisi kosong) ikut disembunyikan.
+    expect(rows.some((r) => r.cells.some((c) => c.v === 'PULAU BARU'))).toBe(false);
+    // Hanya baris/kolom berisi yang tampil; sel membawa indeks kolom + nilai numerik.
+    expect(rows.filter((r) => !r.spacer).every((r) => r.cells.some((c) => c.v || c.c))).toBe(true);
+    // Dua baris kosong pemisah tepat sebelum header KRITERIA pertama.
+    const spacers = rows.map((r, i) => ({ r, i })).filter((x) => x.r.spacer);
+    const kriteriaIdx = rows.findIndex((r) => r.cells.some((c) => c.col === 1 && c.v.trim().toUpperCase() === 'KRITERIA'));
+    expect(spacers.length).toBe(2);
+    expect(kriteriaIdx).toBeGreaterThan(0);
+    expect(spacers.every((s) => s.i === kriteriaIdx - 2 || s.i === kriteriaIdx - 1)).toBe(true);
+    const kr = rows[kriteriaIdx].r;
+    expect(spacers.map((s) => s.r.r)).toEqual([kr - 2, kr - 1]);
+    expect(rows.flatMap((r) => r.cells).some((c) => c.v === 'BRAND KOSONG TANPA NILAI')).toBe(false);
+    expect(rows.every((r) => r.cells.every((c) => c.col >= 1 && c.col <= 6))).toBe(true);
+    expect(rows.flatMap((r) => r.cells).some((c) => c.n === 100)).toBe(true);
+    const maxCols = Math.max(...rows.map((r) => r.cells.length));
+    expect(maxCols).toBeLessThanOrEqual(6);
   });
 });

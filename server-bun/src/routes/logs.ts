@@ -1,6 +1,6 @@
 // Riwayat aktivitas: audit (semua aksi), input (perubahan dokumen), dan login.
 import { Elysia } from 'elysia';
-import { sql } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 import { authDerive, requireRole, requireUser } from '../middleware.ts';
 import { all, one } from '../db.ts';
 
@@ -29,7 +29,7 @@ export function logsRoutes() {
       const conditions = [
         inputOnly ? sql`a.entity_type = 'incentive_document'` : null,
         q ? sql`(u.username LIKE ${`%${q}%`} OR a.action LIKE ${`%${q}%`})` : null,
-      ].filter(Boolean);
+      ].filter((c): c is SQL => c !== null);
       const where = conditions.length ? sql`WHERE ${sql.join(conditions, sql` AND `)}` : sql``;
       const total = (await one<{ c: number }>(sql`SELECT COUNT(*) c FROM audit_logs a LEFT JOIN users u ON u.id = a.actor_id ${where}`))?.c;
       const rows = await all(sql`

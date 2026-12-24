@@ -334,7 +334,7 @@ export default function SpvDocument({ user, positions, masterData, setDocuments,
 
       <div className="print-header">
         <div className="print-title">
-          <h1>PERHITUNGAN INSENTIF</h1>
+          <h2 className="text-[2em] font-bold">PERHITUNGAN INSENTIF</h2>
         </div>
       </div>
 
@@ -439,33 +439,6 @@ export default function SpvDocument({ user, positions, masterData, setDocuments,
           totalOverride={insentifTotal}
           onTotalChange={setInsentifTotal}
         />
-
-        <div className="kwitansi-card">
-          <h3><u>KWITANSI</u></h3>
-          <div className="kwitansi-grid">
-            <div className="kw-row"><label>Sudah terima dari :</label>{isSuper ? (
-              <ComboSelect
-                value={kwitansi.penerima}
-                onChange={(v) => setKwitansi({ ...kwitansi, penerima: v })}
-                options={(masterData?.branches || []).filter((b) => b.is_active !== 0 && b.active !== 0).map((b) => ({ value: b.name }))}
-                placeholder="Pilih cabang..."
-                disabled={!canEditDoc}
-                emptyHint="Belum ada cabang."
-              />
-            ) : <span>{kwitansi.penerima}</span>}</div>
-            <div className="kw-row"><label>Jumlah Uang</label><input value={kwitansi.jumlahUang} onChange={(e) => setKwitansi({ ...kwitansi, jumlahUang: e.target.value })} disabled={!canEditDoc} /></div>
-            <div className="kw-row"><label>Buat Pembayaran</label><input value={kwitansi.keterangan} onChange={(e) => setKwitansi({ ...kwitansi, keterangan: e.target.value })} disabled={!canEditDoc} /></div>
-            <div className="kw-row"><label>Terbilang Rp.</label><input value={kwitansi.nominal} onChange={(e) => setKwitansi({ ...kwitansi, nominal: e.target.value, terbilang: terbilang(e.target.value.replace(/[^\d-]/g, '') || insentifTotal || 0) })} disabled={!canEditDoc} /></div>
-          </div>
-          <div className="kw-sign">
-            <span className="sig-name">{(spvName || '-').toUpperCase()}</span>
-            <span className="sig-role">SPV</span>
-          </div>
-          <div className="kw-total">
-            <span>Total Keseluruhan</span>
-            <strong>Rp {Number(totalInsenitif || 0).toLocaleString('id-ID')}</strong>
-          </div>
-        </div>
       </section>
 
       <footer className="action-bar">

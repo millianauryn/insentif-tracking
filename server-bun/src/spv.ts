@@ -2,7 +2,7 @@
 // milik anak sales di bawah SPV, untuk rentang periode tertentu.
 import { eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { db, all, one } from './db.ts';
-import { positionBranches, positions, userBranches } from './schema.ts';
+import { positionBranches, positions, userBranches, principals, brands } from './schema.ts';
 import type { AuthUser } from './types.ts';
 
 async function branchesOfPosition(positionId: unknown): Promise<number[]> {

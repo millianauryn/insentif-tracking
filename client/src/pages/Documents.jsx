@@ -8,7 +8,8 @@ import MonthPicker from '../components/MonthPicker';
 import './CompactTable.css';
 import { isGugurCriteria } from '../lib/criteria';
 import { computeTotalFor, computeGrandTotal, principalValueFor } from '../lib/golongan';
-import { deleteDocument, errMsg, getDocumentHistory, parseIncentiveExcel } from '../api';
+import { deleteDocument, errMsg, getDocumentHistory, parseIncentiveExcel, parseSheetExcel, previewIncentiveSheet } from '../api';
+import SheetPickerModal from './SheetPickerModal';
 import { branchRegionIds } from '../lib/orgTree';
 import { activeSalesOptions } from '../lib/positionFilters';
 import { formatMoney, parseMoney, parseMoneyInput } from '../lib/money';
@@ -155,6 +156,7 @@ function GolonganRow({ row, index, allRows, onUpdate, onRemove, onJenisChange, c
         <td colSpan={6}>
           <label className="text-[11px] font-semibold text-ink-700 mr-2">Divisi</label>
           <select
+            aria-label={`Divisi baris ${index + 1}`}
             value={row.divisi || ''}
             onChange={(e) => onUpdate(row.id, 'divisi', e.target.value)}
             disabled={!canEdit}
@@ -185,15 +187,15 @@ function GolonganRow({ row, index, allRows, onUpdate, onRemove, onJenisChange, c
   const activeDivisions = (divisions || []).filter((d) => d.is_active !== 0 && d.active !== 0);
   const nameFieldFor = (type) => {
     if (type === 'brand') return (
-      <ComboSelect value={row.label || ''} onChange={(v) => onUpdate(row.id, 'label', v)} options={brandOptions} placeholder="Nama brand" emptyHint="Tidak ada brand cocok." disabled={!canEdit} />
+      <ComboSelect value={row.label || ''} onChange={(v) => onUpdate(row.id, 'label', v)} options={brandOptions} placeholder="Nama brand" emptyHint="Tidak ada brand cocok." disabled={!canEdit} ariaLabel={`Nama brand baris ${index + 1}`} />
     );
     if (type === 'principal') return (
-      <ComboSelect value={row.label || ''} onChange={(v) => onUpdate(row.id, 'label', v)} options={principalOptions} placeholder="Nama principal" emptyHint="Tidak ada principal cocok." disabled={!canEdit} />
+      <ComboSelect value={row.label || ''} onChange={(v) => onUpdate(row.id, 'label', v)} options={principalOptions} placeholder="Nama principal" emptyHint="Tidak ada principal cocok." disabled={!canEdit} ariaLabel={`Nama principal baris ${index + 1}`} />
     );
-    return <input value={row.label || ''} onChange={(e) => onUpdate(row.id, 'label', e.target.value)} disabled={!canEdit} placeholder="Nama golongan" />;
+    return <input value={row.label || ''} onChange={(e) => onUpdate(row.id, 'label', e.target.value)} disabled={!canEdit} placeholder="Nama golongan" aria-label={`Nama baris ${index + 1}`} />;
   };
   const divisiSelect = (value, onChangeValue) => (
-    <select value={value} onChange={(e) => onChangeValue(e.target.value)} disabled={!canEdit} className="input text-[12px] py-1.5 w-full">
+    <select aria-label={`Divisi total baris ${index + 1}`} value={value} onChange={(e) => onChangeValue(e.target.value)} disabled={!canEdit} className="input text-[12px] py-1.5 w-full">
       <option value="">-- Pilih Divisi --</option>
       {activeDivisions.map((d) => <option key={d.id} value={d.name}>{d.name}</option>)}
     </select>
@@ -206,7 +208,7 @@ function GolonganRow({ row, index, allRows, onUpdate, onRemove, onJenisChange, c
     const tStatus = total.target > 0 && tPct >= 100 ? 'Tercapai' : 'Gugur';
     return (
       <tr {...trProps} className={`font-semibold${rowStateClass}`}>
-        <td>{row.type === 'total-divisi' ? divisiSelect(row.divisi || '', (v) => onUpdate(row.id, 'divisi', v)) : <input value={row.label || ''} onChange={(e) => onUpdate(row.id, 'label', e.target.value)} disabled={!canEdit} />}</td>
+        <td>{row.type === 'total-divisi' ? divisiSelect(row.divisi || '', (v) => onUpdate(row.id, 'divisi', v)) : <input value={row.label || ''} onChange={(e) => onUpdate(row.id, 'label', e.target.value)} disabled={!canEdit} aria-label={`Nama total baris ${index + 1}`} />}</td>
         <td>{jenisSelect}</td>
         <td className="text-right whitespace-nowrap">{total.target > 0 ? fmtNum(total.target) : ''}</td>
         <td><MoneyInput value={row.achievement} onCommit={(v) => onUpdate(row.id, 'achievement', v)} disabled={!canEdit} ariaLabel={`Tercapai nominal total ${index + 1}`} /></td>
@@ -314,6 +316,7 @@ export function GolonganTable({ rows, onUpdate, onRemove, onJenisChange, onAdd, 
               <td colSpan={6}>
                 <label className="text-[11px] font-semibold text-ink-700 mr-2">Divisi</label>
                 <select
+                  aria-label="Divisi golongan"
                   value={salesDivisi || ''}
                   onChange={(e) => setSalesDivisi(e.target.value)}
                   className="input text-[11px] w-full"
@@ -388,7 +391,7 @@ function KriteriaRow({ row, onUpdate, canEdit, incentiveEditable }) {
       {isOmzet ? <td className="text-right whitespace-nowrap">{target ? fmtNum(target) : ''}</td> : isCallCompliance ? <td className="text-center text-[var(--ink-3)]">-</td> : isGolProduk ? (
         <td><input type="number" value={row.target_value ?? ''} disabled aria-label="Target golongan produk (jumlah brand)" /></td>
       ) : (
-        <td><input type="number" min="0" value={row.target_value ?? ''} onChange={(e) => onUpdate(row.criteria_id, 'target_value', e.target.value)} disabled={!canEdit} /></td>
+        <td><input type="number" min="0" value={row.target_value ?? ''} onChange={(e) => onUpdate(row.criteria_id, 'target_value', e.target.value)} disabled={!canEdit} aria-label={`Target ${row.label || 'kriteria'}`} /></td>
       )}
       {isOmzet ? (
         <td className="text-right whitespace-nowrap">{achievement ? fmtNum(achievement) : ''}</td>
@@ -397,7 +400,7 @@ function KriteriaRow({ row, onUpdate, canEdit, incentiveEditable }) {
       ) : isGolProduk || isGugur50 ? (
         <td><input type="number" value={row.achievement_value ?? ''} disabled aria-label={isGolProduk ? 'Brand tercapai dari tabel golongan' : 'Brand gugur di bawah 50% dari tabel golongan'} /></td>
       ) : (
-        <td><input type="number" min="0" value={row.achievement_value ?? ''} onChange={(e) => onUpdate(row.criteria_id, 'achievement_value', e.target.value)} disabled={!canEdit} /></td>
+        <td><input type="number" min="0" value={row.achievement_value ?? ''} onChange={(e) => onUpdate(row.criteria_id, 'achievement_value', e.target.value)} disabled={!canEdit} aria-label={`Tercapai ${row.label || 'kriteria'}`} /></td>
       )}
       {isGugur50 ? (
         <td></td>
@@ -471,6 +474,7 @@ export default function Documents({
   documentStatus, saved,
   salesDivisi, setSalesDivisi,
   onImportExcel,
+  onImportSheets,
   masterData = EMPTY_MASTER,
   positions = [],
   width = '100%', // customizable width for the editor preview
@@ -481,18 +485,180 @@ export default function Documents({
   const [historyData, setHistoryData] = useState(null);
   const [historyLoading, setHistoryLoading] = useState(false);
 
-  // Upload laporan insentif Excel: parse di server, isi form lewat onImportExcel.
+  // Upload laporan insentif Excel multi-sheet: server memilah sheet sales,
+  // lalu user memilih mau dimuat ke form atau diimport sekaligus.
   const excelRef = useRef(null);
   const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState('');
+  const [parsedSheets, setParsedSheets] = useState([]);
+  const [selectedSheets, setSelectedSheets] = useState(() => new Set());
+  const [pendingFile, setPendingFile] = useState(null);
+  const [importReport, setImportReport] = useState([]);
+  const [overwriteSheets, setOverwriteSheets] = useState(() => new Set());
+  // Tiga kolom popup: daftar sheet | preview | hasil import (default 50/25/25),
+  // dua gagang geser di antara kolom mengikuti pointer.
+  const [leftPct, setLeftPct] = useState(50);
+  const [midPct, setMidPct] = useState(25);
+  const pickerBodyRef = useRef(null);
+  const clampPct = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+  const startResize = (mode) => (e) => {
+    const wrap = pickerBodyRef.current;
+    if (!wrap) return;
+    e.preventDefault();
+    const startX = e.clientX;
+    const startLeft = leftPct;
+    const startMid = midPct;
+    const rect = wrap.getBoundingClientRect();
+    const move = (ev) => {
+      const d = ((ev.clientX - startX) / rect.width) * 100;
+      if (mode === 'left') {
+        // Gagang 1: geser kanan = kolom daftar sheet membesar.
+        setLeftPct(clampPct(startLeft + d, 30, showPreview ? 85 - startMid : 85));
+      } else {
+        // Gagang 2: geser kanan = preview membesar (kolom hasil mengecil).
+        setMidPct(clampPct(startMid + d, 15, 85 - startLeft));
+      }
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+  const resetSplitter = () => { setLeftPct(50); setMidPct(25); };
+  // Splitter bisa difokuskan (Tab) dan digeser dengan tombol panah.
+  const splitterKey = (mode) => (e) => {
+    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+    e.preventDefault();
+    const d = e.key === 'ArrowRight' ? 2 : -2;
+    if (mode === 'left') setLeftPct(clampPct(leftPct + d, 30, showPreview ? 85 - midPct : 85));
+    else setMidPct(clampPct(midPct + d, 15, 85 - leftPct));
+  };
+  const toggleOverwrite = (name, checked) => {
+    setOverwriteSheets((prev) => {
+      const next = new Set(prev);
+      if (checked) next.add(name); else next.delete(name);
+      return next;
+    });
+  };
+  const isSalesSheet = (s) => s.type === 'sales' && !s.hidden && !s.error;
+  // Kelompok sheet terpilih dengan salesman+periode sama (mis. dua versi / tiga divisi).
+  const duplicateGroups = useMemo(() => {
+    const groups = new Map();
+    for (const s of parsedSheets) {
+      if (!isSalesSheet(s) || !selectedSheets.has(s.sheet)) continue;
+      const key = `${s.salesman || ''}|${s.period || ''}`;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(s);
+    }
+    return [...groups.values()].filter((g) => g.length > 1);
+  }, [parsedSheets, selectedSheets]);
+  // Popup pemilih sheet (file multi-sheet) + pane preview grid asli file.
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [showPreview, setShowPreview] = useState(true);
+  const [previewSheet, setPreviewSheet] = useState('');
+  const [previewCache, setPreviewCache] = useState(() => new Map());
+  const [previewError, setPreviewError] = useState('');
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const closePicker = () => {
+    setPickerOpen(false);
+    setParsedSheets([]);
+    setPendingFile(null);
+    setSelectedSheets(new Set());
+    setImportReport([]);
+    setOverwriteSheets(new Set());
+    setPreviewSheet('');
+    setPreviewCache(new Map());
+    setPreviewError('');
+  };
+  useEffect(() => {
+    if (!pickerOpen || !showPreview || !pendingFile || !previewSheet) return;
+    if (previewCache.has(previewSheet)) return;
+    let cancelled = false;
+    setPreviewLoading(true);
+    setPreviewError('');
+    previewIncentiveSheet(pendingFile, previewSheet)
+      .then((res) => {
+        if (cancelled) return;
+        setPreviewCache((prev) => new Map(prev).set(previewSheet, res.rows || []));
+      })
+      .catch((err) => { if (!cancelled) setPreviewError(errMsg(err)); })
+      .finally(() => { if (!cancelled) setPreviewLoading(false); });
+    return () => { cancelled = true; };
+  }, [pickerOpen, showPreview, pendingFile, previewSheet, previewCache]);
+  useEffect(() => {
+    if (!pickerOpen) return undefined;
+    const onKey = (e) => { if (e.key === 'Escape') closePicker(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [pickerOpen]);
   const handleExcelFile = async (e) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file || !onImportExcel) return;
+    if (!file) return;
     setImporting(true);
     setImportError('');
     try {
-      onImportExcel(await parseIncentiveExcel(file));
+      const res = await parseIncentiveExcel(file);
+      const sheets = res.sheets || [];
+      // Satu sheet sales: langsung isi form, tanpa popup (data penuh diambil
+      // karena parse-excel kini hanya mengirim metadata ringan).
+      if (sheets.length === 1) {
+        if (isSalesSheet(sheets[0]) && onImportExcel) {
+          const { sheet } = await parseSheetExcel(file, sheets[0].sheet);
+          onImportExcel(sheet);
+        } else setImportError('File tidak berisi sheet sales yang bisa dimuat.');
+        return;
+      }
+      setPendingFile(file);
+      setParsedSheets(sheets);
+      setSelectedSheets(new Set(sheets.filter(isSalesSheet).map((s) => s.sheet)));
+      const firstSales = sheets.find(isSalesSheet);
+      setPreviewSheet(firstSales ? firstSales.sheet : (sheets[0]?.sheet || ''));
+      setPickerOpen(true);
+    } catch (err) {
+      setImportError(errMsg(err));
+    } finally {
+      setImporting(false);
+    }
+  };
+  const toggleSheet = (name, checked) => {
+    setSelectedSheets((prev) => {
+      const next = new Set(prev);
+      if (checked) next.add(name); else next.delete(name);
+      return next;
+    });
+  };
+  // Muat satu sheet ke form: ambil parse penuh sheet itu (server memakai
+  // cache workbook dari upload yang sama, jadi cepat).
+  // Timpa Semua: langsung terapkan timpa untuk semua sheet yang dilewati.
+  const handleOverwriteAll = () => {
+    const skipped = importReport.filter((r) => r.action === 'skipped').map((r) => r.sheet);
+    if (skipped.length) handleImportSelected(skipped);
+  };
+  const handleLoadSheet = async (s) => {
+    if (!pendingFile || !onImportExcel) return;
+    setImportError('');
+    try {
+      const { sheet } = await parseSheetExcel(pendingFile, s.sheet);
+      onImportExcel(sheet);
+      closePicker();
+    } catch (err) {
+      setImportError(errMsg(err));
+    }
+  };
+  const handleImportSelected = async (overwriteOverride) => {
+    if (!pendingFile || !onImportSheets || !selectedSheets.size) return;
+    setImporting(true);
+    setImportError('');
+    try {
+      const res = await onImportSheets(pendingFile, [...selectedSheets], overwriteOverride ?? [...overwriteSheets]);
+      const report = res?.report || [];
+      setImportReport(report);
+      setOverwriteSheets(new Set());
+      // Popup tetap terbuka bila masih ada konflik/gagal yang perlu diputuskan.
+      if (!report.some((r) => r.action === 'skipped' || r.action === 'failed')) closePicker();
     } catch (err) {
       setImportError(errMsg(err));
     } finally {
@@ -712,7 +878,7 @@ export default function Documents({
 
       <div className="print-header">
         <div className="print-title">
-          <h1>PERHITUNGAN INSENTIF</h1>
+          <h2 className="text-[2em] font-bold">PERHITUNGAN INSENTIF</h2>
         </div>
       </div>
 
@@ -732,6 +898,38 @@ export default function Documents({
           {documentStatus === 'Final' && <span className="draft-badge final-badge">Final</span>}
         </div>
         {importError && <p className="form-error mb-2" role="alert">{importError}</p>}
+        <SheetPickerModal
+          open={pickerOpen && parsedSheets.length > 0}
+          parsedSheets={parsedSheets}
+          isSalesSheet={isSalesSheet}
+          selectedSheets={selectedSheets}
+          toggleSheet={toggleSheet}
+          onImportExcel={onImportExcel}
+          handleLoadSheet={handleLoadSheet}
+          previewSheet={previewSheet}
+          setPreviewSheet={setPreviewSheet}
+          previewCache={previewCache}
+          previewLoading={previewLoading}
+          previewError={previewError}
+          showPreview={showPreview}
+          setShowPreview={setShowPreview}
+          closePicker={closePicker}
+          duplicateGroups={duplicateGroups}
+          leftPct={leftPct}
+          midPct={midPct}
+          startResize={startResize}
+          splitterKey={splitterKey}
+          resetSplitter={resetSplitter}
+          pickerBodyRef={pickerBodyRef}
+          importReport={importReport}
+          overwriteSheets={overwriteSheets}
+          toggleOverwrite={toggleOverwrite}
+          importing={importing}
+          handleImportSelected={handleImportSelected}
+          handleOverwriteAll={handleOverwriteAll}
+          onImportSheets={onImportSheets}
+        />
+
         <div className="form-grid">
           {isSuper ? (
             <>

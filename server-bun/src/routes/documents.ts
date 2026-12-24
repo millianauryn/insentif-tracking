@@ -3,8 +3,10 @@ import { sql, type SQL } from 'drizzle-orm';
 import { authDerive, requirePage, requireUser } from '../middleware.ts';
 import { forbidden, notFound, conflict, unprocessable, badRequest, ApiError } from '../http.ts';
 import { db, resolveSalesmanPositionId } from '../db.ts';
-import { parseIncentiveWorkbook } from '../excel-import.ts';
-import ExcelJS from 'exceljs';
+import { parseIncentiveWorkbook, parseIncentiveWorkbookAll, parseWorkbookSheet, periodToApi, previewSheetGrid, divisionFromSalesman } from '../excel-import.ts';
+import { loadWorkbook } from '../excel-workbook.ts';
+import { validateGolonganRows, insertGolonganRows, bulkInsertGolonganRows } from '../excel-import-db.ts';
+import { writeAudit } from '../audit.ts';
 import { spvScopeError, computeSpvRows, spvCriteriaRows, storeSpvCriteriaRows, parseMoney, safeIncentiveAmount } from '../spv.ts';
 import { docKindPage } from '../pageAccess.ts';
 import type { AuthUser } from '../types.ts';
@@ -140,7 +142,8 @@ export function documentsRoutes() {
         : computed.criteria_rows;
       return { ...computed, criteria_rows: criteria };
     })
-    // Baca file laporan insentif Excel dan kembalikan nilai siap isi form.
+    // Baca file laporan insentif Excel. Respons ringan: hanya metadata per sheet
+    // (data penuh diambil lewat /parse-sheet), supaya popup terbuka cepat.
     .post('/parse-excel', async ({ authUser, body }) => {
       const user = requireUser(authUser);
       await requirePage(user, 'documents_sales', 'documents_spv', 'documents_bm');
@@ -148,15 +151,203 @@ export function documentsRoutes() {
       if (!file || typeof (file as any).arrayBuffer !== 'function') {
         throw badRequest('File Excel wajib diunggah (field: file).');
       }
-      const buffer = await file.arrayBuffer();
-      if (!buffer.byteLength) throw badRequest('File Excel kosong.');
-      const workbook = new ExcelJS.Workbook();
-      try {
-        await workbook.xlsx.load(Buffer.from(buffer) as any);
-      } catch {
-        throw new ApiError(400, 'IMPORT_INVALID_FILE', 'File tidak valid atau bukan .xlsx yang benar.');
+      const workbook = await loadWorkbook(await file.arrayBuffer());
+      const sheets = parseIncentiveWorkbookAll(workbook).map((s) => {
+        const { golongan_rows, criteria_rows, ...rest } = s;
+        return { ...rest, golongan_count: golongan_rows.length, criteria_count: criteria_rows.length };
+      });
+      return { sheets };
+    })
+    // Parse penuh satu sheet (untuk tombol Muat / file satu sheet).
+    .post('/parse-sheet', async ({ authUser, body }) => {
+      const user = requireUser(authUser);
+      await requirePage(user, 'documents_sales', 'documents_spv', 'documents_bm');
+      const input = (body || {}) as any;
+      const file = input.file as File | undefined;
+      const sheetName = typeof input.sheet === 'string' ? input.sheet : '';
+      if (!file || typeof (file as any).arrayBuffer !== 'function') throw badRequest('File Excel wajib diunggah (field: file).');
+      if (!sheetName) throw badRequest('Nama sheet wajib diisi.');
+      const workbook = await loadWorkbook(await file.arrayBuffer());
+      const sheet = parseWorkbookSheet(workbook, sheetName);
+      if (!sheet) throw badRequest(`Sheet "${sheetName}" tidak ditemukan di file.`);
+      return { sheet };
+    })
+    // Grid sel asli satu sheet untuk pane preview popup pemilih sheet (baca-saja).
+    .post('/preview-excel', async ({ authUser, body }) => {
+      const user = requireUser(authUser);
+      await requirePage(user, 'documents_sales', 'documents_spv', 'documents_bm');
+      const input = (body || {}) as any;
+      const file = input.file as File | undefined;
+      const sheetName = typeof input.sheet === 'string' ? input.sheet : '';
+      if (!file || typeof (file as any).arrayBuffer !== 'function') throw badRequest('File Excel wajib diunggah (field: file).');
+      if (!sheetName) throw badRequest('Nama sheet wajib diisi.');
+      const workbook = await loadWorkbook(await file.arrayBuffer());
+      const ws = workbook.getWorksheet(sheetName);
+      if (!ws) throw badRequest(`Sheet "${sheetName}" tidak ditemukan di file.`);
+      return { sheet: sheetName, rows: previewSheetGrid(ws) };
+    })
+    // Import batch: satu file, banyak sheet sales. Tiap sheet transaksi sendiri
+    // supaya satu gagal (mis. duplikat) tidak membatalkan yang lain.
+    .post('/import-excel', async ({ authUser, body }) => {
+      const user = requireUser(authUser);
+      await requirePage(user, 'documents_sales');
+      const input = (body || {}) as any;
+      const file = input.file as File | undefined;
+      const formatId = Number(input.format_id);
+      if (!file || typeof (file as any).arrayBuffer !== 'function') throw badRequest('File Excel wajib diunggah (field: file).');
+      if (!Number.isInteger(formatId) || formatId <= 0) throw badRequest('format_id wajib diisi.');
+      const workbook = await loadWorkbook(await file.arrayBuffer());
+      // Daftar sheet terpilih dikirim base64 JSON agar tidak diubah parser multipart.
+      const decodeSheets = (b64: unknown): string[] | null => {
+        if (typeof b64 !== 'string' || !b64) return null;
+        try {
+          const list = JSON.parse(Buffer.from(b64, 'base64').toString('utf8'));
+          return Array.isArray(list) ? list.map(String) : null;
+        } catch { return null; }
+      };
+      const requestedList = decodeSheets(input.sheets_b64);
+      const requested = requestedList ? new Set(requestedList) : null;
+      // Sheet yang boleh menimpa dokumen lama; di luar ini konflik dilewati.
+      const overwrite = new Set(decodeSheets(input.overwrite_b64) || []);
+      const targets = parseIncentiveWorkbookAll(workbook)
+        .filter((s) => s.type === 'sales' && !s.hidden && !s.error && (!requested || requested.has(s.sheet)));
+
+      const principalByName = new Map((await rows(sql`SELECT id, name FROM principals`)).map((p: any) => [String(p.name).trim().toLowerCase(), p]));
+      // Divisi perusahaan dari prefix salesman (PBJ/LIJ/PIJ) -> id master divisi.
+      const divisionIdByName = new Map((await rows(sql`SELECT id, name FROM divisions`)).map((d: any) => [String(d.name).trim().toLowerCase(), Number(d.id)]));
+      const brandByName = new Map((await rows(sql`SELECT id, principal_id, name FROM brands`)).map((b: any) => [String(b.name).trim().toLowerCase(), b]));
+      const criteriaDefs = await rows(sql`SELECT id, label, target_unit, formula, sort_order FROM criteria_definitions WHERE active = 1 ORDER BY sort_order, id`);
+      const criteriaIdByLabel = new Map(criteriaDefs.map((c: any) => [String(c.label).trim().toUpperCase().replace(/\bFAKTUR\b/g, 'FAKTOR'), Number(c.id)]));
+
+      const report: Array<{
+        sheet: string;
+        action: 'created' | 'overwritten' | 'skipped' | 'failed';
+        id?: number;
+        error?: string;
+        incoming?: number | null;
+        existing?: { id: number; insentif_total: number | null; status: string };
+        duplicate_of?: string;
+      }> = [];
+      // Pengaman duplikat dalam satu batch: sheet yang berhasil ditulis di batch
+      // ini menandai salesman+periode; sheet berikutnya untuk orang yang sama
+      // selalu dilewati (bukan menimpa) supaya pemenang tidak ditentukan urutan
+      // file. Officer memilih pemenang lewat Timpa pada putaran berikutnya.
+      const createdInBatch = new Map<string, string>();
+      for (const sheet of targets) {
+        const period = periodToApi(sheet.period);
+        if (!period) { report.push({ sheet: sheet.sheet, action: 'failed', error: 'Periode tidak dikenali' }); continue; }
+        const batchKey = `${sheet.salesman || ''}|${period}`;
+        const firstSheet = createdInBatch.get(batchKey);
+        if (firstSheet) {
+          const dupDoc = await row(sql`
+            SELECT id, insentif_total, status FROM incentive_documents
+            WHERE doc_kind = 'sales' AND salesman = ${sheet.salesman || ''} AND period = ${period}
+            LIMIT 1
+          `);
+          report.push({
+            sheet: sheet.sheet,
+            action: 'skipped',
+            duplicate_of: firstSheet,
+            id: dupDoc ? Number(dupDoc.id) : undefined,
+            incoming: sheet.insentif_total,
+            existing: dupDoc ? { id: Number(dupDoc.id), insentif_total: dupDoc.insentif_total, status: dupDoc.status } : undefined,
+          });
+          continue;
+        }
+        // Konflik: dokumen sales+periode sudah ada. Dibandingkan dulu di client,
+        // lalu user memilih lewati (default) atau timpa.
+        const existing = await row(sql`
+          SELECT id, insentif_total, status FROM incentive_documents
+          WHERE doc_kind = 'sales' AND salesman = ${sheet.salesman || ''} AND period = ${period}
+          LIMIT 1
+        `);
+        if (existing && !overwrite.has(sheet.sheet)) {
+          report.push({
+            sheet: sheet.sheet,
+            action: 'skipped',
+            id: Number(existing.id),
+            incoming: sheet.insentif_total,
+            existing: { id: Number(existing.id), insentif_total: existing.insentif_total, status: existing.status },
+          });
+          continue;
+        }
+        const divInfo = divisionFromSalesman(sheet.salesman);
+        const divisionId = divInfo ? (divisionIdByName.get(divInfo.name.toLowerCase()) ?? null) : null;
+        const divisiText = divInfo ? divInfo.name : null;
+        try {
+          const savedId = await db.transaction(async (tx) => {
+            let documentId: number;
+            let oldSnapshot: unknown = null;
+            if (existing) {
+              documentId = Number(existing.id);
+              const oldDoc = (await rowsX(tx, sql`SELECT * FROM incentive_documents WHERE id = ${documentId}`))[0];
+              const oldGolongan = await rowsX(tx, sql`SELECT label, target, achievement, sort_order FROM golongan_rows WHERE document_id = ${documentId} ORDER BY sort_order`);
+              const oldCriteria = await rowsX(tx, sql`SELECT criteria_id, label, target_value, achievement_value, percentage, incentive_amount, status FROM document_criteria_rows WHERE document_id = ${documentId}`);
+              oldSnapshot = { document: oldDoc, golongan_rows: oldGolongan, criteria_rows: oldCriteria };
+              await execX(tx, sql`
+                UPDATE incentive_documents
+                SET format_id = ${formatId}, division_id = ${divisionId}, salesman = ${sheet.salesman || null}, product = ${sheet.product || null},
+                    period = ${period}, wilayah = ${sheet.wilayah || null},
+                    insentif_total = ${sheet.insentif_total == null ? null : sheet.insentif_total}, divisi = ${divisiText}, updated_at = NOW()
+                WHERE id = ${documentId}
+              `);
+              await execX(tx, sql`DELETE FROM golongan_rows WHERE document_id = ${documentId}`);
+              await execX(tx, sql`DELETE FROM document_criteria_rows WHERE document_id = ${documentId}`);
+            } else {
+              const info = await execX(tx, sql`
+                INSERT INTO incentive_documents (owner_id, format_id, division_id, salesman, salesman_position_id, product, period, period_end, doc_kind, position_id, status, wilayah, insentif_total, kwitansi, divisi)
+                VALUES (${user.id}, ${formatId}, ${divisionId}, ${sheet.salesman || null}, NULL, ${sheet.product || null}, ${period}, NULL, 'sales', NULL, 'Final', ${sheet.wilayah || null}, ${sheet.insentif_total == null ? null : sheet.insentif_total}, NULL, ${divisiText})
+              `);
+              documentId = Number(info.insertId);
+            }
+            if (criteriaDefs.length) {
+              const critValues = sql.join(criteriaDefs.map((c: any) => sql`(${documentId}, ${c.id}, ${c.label}, ${c.target_unit}, ${c.formula}, ${c.sort_order})`), sql`, `);
+              await execX(tx, sql`INSERT INTO document_criteria_rows (document_id, criteria_id, label, target_unit, formula, sort_order) VALUES ${critValues}`);
+            }
+            let lastPrincipalIndex: number | undefined;
+            const golonganPayload = sheet.golongan_rows.map((r, index) => {
+              const row: any = {
+                label: r.type === 'divisi' ? `DIVISI:${r.divisi || ''}` : r.type === 'total-divisi' ? `TOTALDIVISI:${r.divisi || ''}` : r.label,
+                is_group: r.is_group,
+                target: r.target,
+                achievement: r.achievement,
+                sort_order: index,
+              };
+              if (['divisi', 'total-divisi', 'total'].includes(r.type)) { lastPrincipalIndex = undefined; return row; }
+              if (r.type === 'principal') {
+                lastPrincipalIndex = index;
+                const p = principalByName.get(String(r.label || '').trim().toLowerCase());
+                if (p) row.principal_id = p.id;
+                return row;
+              }
+              const b = brandByName.get(String(r.label || '').trim().toLowerCase());
+              if (b) { row.brand_id = b.id; row.principal_id = b.principal_id; }
+              if (lastPrincipalIndex !== undefined) row.parent_index = lastPrincipalIndex;
+              return row;
+            });
+            await bulkInsertGolonganRows(tx, documentId, golonganPayload);
+            // Label kriteria kembar dalam satu file (kasus DIDIK): pakai baris
+            // yang dinilai (punya KET); kalau tidak ada, pakai yang pertama.
+            const critByLabel = new Map<string, any>();
+            for (const c of sheet.criteria_rows) {
+              const k = String(c.label || '').trim().toUpperCase().replace(/\bFAKTUR\b/g, 'FAKTOR');
+              const prev = critByLabel.get(k);
+              if (!prev || (c.status != null && prev.status == null)) critByLabel.set(k, c);
+            }
+            await upsertCriteriaRows(tx, documentId, [...critByLabel.entries()].map(([k, c]) => ({
+              ...c,
+              criteria_id: criteriaIdByLabel.get(k),
+            })).filter((c) => c.criteria_id));
+            await writeAudit(user.id, existing ? 'UPDATE' : 'CREATE', 'incentive_document', documentId, oldSnapshot, { source: 'import-excel', sheet: sheet.sheet }, tx);
+            return documentId;
+          });
+          createdInBatch.set(batchKey, sheet.sheet);
+          report.push({ sheet: sheet.sheet, action: existing ? 'overwritten' : 'created', id: savedId });
+        } catch (err: any) {
+          report.push({ sheet: sheet.sheet, action: 'failed', error: isDupEntry(err) ? 'Dokumen periode ini sudah ada' : (err?.message || 'Gagal menyimpan') });
+        }
       }
-      return parseIncentiveWorkbook(workbook);
+      return { report };
     })
     .get('/:id/history', async ({ authUser, params }) => {
       const user = requireUser(authUser);
@@ -369,33 +560,6 @@ async function updateDocument(document: any, input: any, actorId?: unknown): Pro
   });
 }
 
-function validateGolonganRows(rows: unknown): rows is any[] {
-  if (!Array.isArray(rows) || rows.length > 50) return false;
-  return rows.every((row, index) => {
-    if (!row) return false;
-    if (row.parent_index !== undefined && !(Number.isInteger(row.parent_index) && row.parent_index >= 0 && row.parent_index < index)) return false;
-    if (row.label != null && String(row.label).length > 80) return false;
-    if (row.target != null && !(Number.isFinite(Number(row.target)) && Number(row.target) >= 0)) return false;
-    if (row.achievement != null && !(Number.isFinite(Number(row.achievement)) && Number(row.achievement) >= 0)) return false;
-    return true;
-  });
-}
-
-async function insertGolonganRows(tx: Executor, documentId: number, golongan: any[]): Promise<void> {
-  if (!validateGolonganRows(golongan)) throw new Error('Invalid Golongan rows');
-  const ids: number[] = [];
-  for (let index = 0; index < golongan.length; index += 1) {
-    const r = golongan[index];
-    const parentId = r.parent_index === undefined ? null : ids[r.parent_index];
-    if (r.parent_index !== undefined && !parentId) throw new Error('Invalid Golongan parent');
-    const info = await execX(tx, sql`
-      INSERT INTO golongan_rows (document_id, parent_id, label, principal_id, brand_id, target, achievement, sort_order, is_group)
-      VALUES (${documentId}, ${parentId}, ${r.label || null}, ${r.principal_id || null}, ${r.brand_id || null}, ${r.target ?? null}, ${r.achievement ?? null}, ${r.sort_order ?? index}, ${r.is_group ? 1 : 0})
-    `);
-    ids[index] = Number(info.insertId);
-  }
-}
-
 async function upsertCriteriaRows(tx: Executor, documentId: number, criteria: any[]): Promise<void> {
   if (!Array.isArray(criteria)) return;
   const existing = await rowsX(tx, sql`SELECT criteria_id, label FROM document_criteria_rows WHERE document_id = ${documentId}`);
@@ -477,13 +641,6 @@ function encodeKwitansi(k: any): string | null {
 function decodeKwitansi(value: unknown): any {
   if (!value) return null;
   try { return JSON.parse(String(value)); } catch { return null; }
-}
-
-async function writeAudit(actorId: unknown, action: string, entityType: string, entityId: unknown, oldValue: unknown, newValue: unknown, executor?: Executor): Promise<void> {
-  await execX(executor ?? db, sql`
-    INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, old_value, new_value)
-    VALUES (${Number(actorId)}, ${action}, ${entityType}, ${Number(entityId)}, ${JSON.stringify(oldValue)}, ${JSON.stringify(newValue)})
-  `);
 }
 
 function isDupEntry(error: any): boolean {

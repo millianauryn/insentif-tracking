@@ -121,6 +121,7 @@ export function importRoutes() {
       }
       const buffer = await file.arrayBuffer();
       if (!buffer.byteLength) throw badRequest('File Excel kosong.');
+      if (buffer.byteLength > 10 * 1024 * 1024) throw new ApiError(413, 'UPLOAD_TOO_LARGE', 'File Excel melebihi batas 10MB.');
       const workbook = new ExcelJS.Workbook();
       try {
         await workbook.xlsx.load(Buffer.from(buffer) as any);

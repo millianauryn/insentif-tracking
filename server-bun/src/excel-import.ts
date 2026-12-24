@@ -112,6 +112,137 @@ export function rowKindFromStyle(label: string, fill: any): RowKind {
 export function parseIncentiveWorkbook(workbook: ExcelJS.Workbook): ParsedIncentive {
   const ws = workbook.worksheets[0];
   if (!ws) throw new Error('File tidak punya sheet.');
+  return parseIncentiveSheet(ws);
+}
+
+// Label periode dari file -> 'YYYY-MM' untuk API ('' bila tidak dikenali).
+export function periodToApi(label: string): string {
+  const m = /^([A-Za-z]+)\s+(\d{4})$/.exec(String(label || '').trim());
+  if (!m) return '';
+  const idx = MONTHS.findIndex((x) => x.toUpperCase() === m[1].toUpperCase());
+  return idx >= 0 ? `${m[2]}-${String(idx + 1).padStart(2, '0')}` : '';
+}
+
+// Prefix nama salesman = perusahaan/divisi: PBJ/LIJ/PIJ, nama orang setelah '-'.
+export const SALESMAN_DIVISIONS: Record<string, string> = {
+  PBJ: 'PULAU BARU JAYA',
+  LIJ: 'LAUT INDAH JAYA',
+  PIJ: 'PULAU INDAH JAYA',
+};
+
+export function divisionFromSalesman(salesman: string | null | undefined): { code: string; name: string } | null {
+  const m = /^([A-Za-z]+)-/.exec(String(salesman || '').trim());
+  if (!m) return null;
+  const code = m[1].toUpperCase();
+  const name = SALESMAN_DIVISIONS[code];
+  return name ? { code, name } : null;
+}
+
+export type WorkbookSheet = ParsedIncentive & {
+  sheet: string;
+  type: 'sales' | 'spv' | 'rekap';
+  hidden: boolean;
+  error?: string;
+};
+
+// Klasifikasi satu sheet: sales / spv / rekap, hidden ditandai.
+export function classifyWorksheet(ws: ExcelJS.Worksheet): WorkbookSheet {
+  const meta: Record<string, string> = {};
+  for (let r = 1; r <= 10; r += 1) {
+    const m = /^(WILAYAH|SALESMAN|SUPERVISOR|PRODUK|BULAN)\s*:\s*(.+)$/i.exec(cellText(ws.getRow(r).getCell(1).value));
+    if (m) meta[m[1].toUpperCase()] = m[2].trim();
+  }
+  const hidden = ['hidden', 'veryHidden'].includes(String((ws as any).state || ''));
+  try {
+    const parsed = parseIncentiveSheet(ws);
+    const type = meta.SUPERVISOR ? 'spv' : (parsed.salesman ? 'sales' : 'rekap');
+    return { sheet: ws.name, type, hidden, ...parsed };
+  } catch (err: any) {
+    return {
+      sheet: ws.name, type: 'rekap' as const, hidden,
+      salesman: '', wilayah: '', product: '', period: '',
+      golongan_rows: [], criteria_rows: [], insentif_total: null,
+      error: err?.message || 'Gagal membaca sheet',
+    };
+  }
+}
+
+// Semua sheet dalam satu file.
+export function parseIncentiveWorkbookAll(workbook: ExcelJS.Workbook): WorkbookSheet[] {
+  return workbook.worksheets.map(classifyWorksheet);
+}
+
+// Satu sheet penuh saja (untuk tombol Muat); null bila nama tidak ada.
+export function parseWorkbookSheet(workbook: ExcelJS.Workbook, name: string): WorkbookSheet | null {
+  const ws = workbook.getWorksheet(name);
+  return ws ? classifyWorksheet(ws) : null;
+}
+
+// Grid sel asli satu sheet untuk preview (hanya baca): teks, warna fill, nilai
+// numerik + format angka sel (untuk uang/persen rapi di client). Baris dan kolom
+// yang sepenuhnya kosong tidak disertakan — hanya tabelnya yang tampil.
+export type PreviewCell = { col: number; v: string; c: string | null; n: number | null; fmt: string | null };
+export type PreviewRow = { r: number; cells: PreviewCell[]; spacer?: boolean };
+
+function fillColorHex(fill: any): string | null {
+  const fg = fill?.fgColor;
+  const argb = typeof fg?.argb === 'string' ? fg.argb : null;
+  if (argb && argb.length === 8 && argb.toUpperCase() !== '00000000') return `#${argb.slice(2).toUpperCase()}`;
+  return null;
+}
+
+function previewCellOf(cell: ExcelJS.Cell, col: number): PreviewCell {
+  const raw: any = (cell.value as any);
+  const scalar = raw && typeof raw === 'object' && raw.result !== undefined ? raw.result : raw;
+  const n = typeof scalar === 'number' && Number.isFinite(scalar) ? scalar : null;
+  const numFmt = (cell as any).numFmt;
+  const fmt = n !== null && typeof numFmt === 'string' && numFmt && numFmt !== 'General' ? numFmt : null;
+  const text = cellText(cell.value);
+  return { col, v: text === '[object Object]' ? '' : text, c: fillColorHex(cell.fill), n, fmt };
+}
+
+const PREVIEW_HEADER_WORDS = /GOLONGAN|KRITERIA|TARGET|TERCAPAI|INSENTI|JUMLAH|KET|RP\.|%|TERBILANG|KWITANSI/i;
+
+// Preview hanya kolom tabel insentif A-F (label, target, tercapai, %, KET,
+// insentif); kolom bantu G-AA tidak ditampilkan.
+export function previewSheetGrid(ws: ExcelJS.Worksheet, maxRows = 400, maxCols = 6): PreviewRow[] {
+  const rowCount = Math.min(ws.rowCount || 0, maxRows);
+  const colCount = Math.min(ws.columnCount || 0, maxCols, 6);
+  const kept: PreviewRow[] = [];
+  for (let r = 1; r <= rowCount; r += 1) {
+    const row = ws.getRow(r);
+    const cells: PreviewCell[] = [];
+    let hasNumeric = false;
+    for (let c = 1; c <= colCount; c += 1) {
+      const cell = previewCellOf(row.getCell(c), c);
+      cells.push(cell);
+      // Keputusan tampil/hidden hanya dari kolom tabel utama A-F; kolom bantu
+      // jauh di kanan (H+) tidak membuat baris kosong ikut tampil.
+      if (c <= 6 && cell.n !== null) hasNumeric = true;
+    }
+    const rowText = cells.filter((cell) => cell.col <= 6).map((cell) => cell.v).join(' ');
+    // Tanpa angka numerik = sembunyikan, termasuk baris seksi/total berwarna
+    // yang kosong untuk sales ini. Pengecualian: header tabel dan meta (ber-':').
+    const keep = hasNumeric || rowText.includes(':') || PREVIEW_HEADER_WORDS.test(rowText);
+    if (keep) kept.push({ r, cells });
+  }
+  const usedCols = new Set<number>();
+  for (const row of kept) for (const cell of row.cells) if (cell.v || cell.c) usedCols.add(cell.col);
+  const out: PreviewRow[] = kept.map((row) => ({ r: row.r, cells: row.cells.filter((cell) => usedCols.has(cell.col)) }));
+  // Dua baris kosong pemisah antara tabel golongan (TOTAL) dan header KRITERIA,
+  // bernomor urut sebelum baris KRITERIA pertama (mis. 194, 195 lalu 196).
+  const kriteriaIdx = out.findIndex((row) => row.cells.some((c) => c.col === 1 && c.v.trim().toUpperCase() === 'KRITERIA'));
+  if (kriteriaIdx > 0 && out[kriteriaIdx].r > 2) {
+    const kr = out[kriteriaIdx].r;
+    const spacerCells = [...usedCols].sort((a, b) => a - b).map((col) => ({ col, v: '', c: null, n: null, fmt: null }));
+    out.splice(kriteriaIdx, 0,
+      { r: kr - 2, spacer: true, cells: spacerCells },
+      { r: kr - 1, spacer: true, cells: spacerCells.map((c) => ({ ...c })) });
+  }
+  return out;
+}
+
+export function parseIncentiveSheet(ws: ExcelJS.Worksheet): ParsedIncentive {
   const rowText = (r: number, c: number) => cellText(ws.getRow(r).getCell(c).value);
 
   // Header: WILAYAH / SALESMAN / PRODUK / BULAN.
@@ -150,7 +281,8 @@ export function parseIncentiveWorkbook(workbook: ExcelJS.Workbook): ParsedIncent
     golongan.push({
       label,
       type: kind,
-      divisi: kind === 'divisi' ? (label.replace(/^DIVISI\s*/i, '').trim() || null) : null,
+      divisi: kind === 'divisi' ? (label.replace(/^DIVISI\s*/i, '').trim() || null)
+        : kind === 'total-divisi' ? (label.replace(/^TOTAL\s+DIVISI\s*/i, '').trim() || null) : null,
       target,
       achievement,
       percentage: pct,

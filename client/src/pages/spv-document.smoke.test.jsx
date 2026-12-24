@@ -46,9 +46,9 @@ describe('SPV document render', () => {
     expect(html).toContain('Pilih SPV');
   });
 
-  it('merender kwitansi bertanda tangan SPV', () => {
+  it('tidak merender bagian kwitansi', () => {
     const html = renderToString(<SpvDocument {...props} />);
-    expect(html).toContain('KWITANSI');
+    expect(html).not.toContain('KWITANSI');
     expect(html).toContain('SPV');
   });
 });

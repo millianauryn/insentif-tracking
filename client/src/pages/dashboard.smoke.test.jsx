@@ -30,49 +30,28 @@ const render = () => renderToString(
 );
 
 describe('Dashboard', () => {
-  it('punya searchbar dan tiga filter berjenjang', () => {
+  it('punya searchbar dan filter cabang (area dan wilayah dihilangkan)', () => {
     const html = render();
-    expect(html).toContain('Cari area, wilayah, cabang');
-    expect(html).toContain('Semua area');
-    expect(html).toContain('Semua wilayah');
+    expect(html).toContain('Cari cabang, distributor, atau nama jabatan');
+    expect(html).not.toContain('Semua area');
+    expect(html).not.toContain('Semua wilayah');
     expect(html).toContain('Semua cabang');
     expect(html).toContain('Cabang / Distributor');
   });
 
-  it('default tree tertutup: hanya baris AREA yang tampil', () => {
+  it('seksi Struktur Jabatan sudah dihapus', () => {
     const html = render();
-    expect(html).toContain('KALIMANTAN SELATAN');
-    expect(html).toContain('AREA');
-    // Belum dibuka → simpul bawah tidak ikut ter-render.
-    expect(html).not.toContain('BUDI');
-    expect(html).not.toContain('BANJARMASIN');
+    expect(html).not.toContain('Struktur Jabatan');
+    expect(html).not.toContain('Belum ada data jabatan');
   });
 
-  it('tanpa area, cabang masuk grup (tanpa area)', () => {
+  it('tanpa data tidak crash', () => {
     const html = renderToString(
       <MemoryRouter>
-        <Dashboard
-          {...base}
-          positions={positions}
-          masterData={{
-            regions: [],
-            branches: [{ id: 11, name: 'CABANG BEBAS', city: 'PALANGKA', region_id: null }],
-          }}
-        />
+        <Dashboard {...base} documents={[]} positions={[]} masterData={{}} />
       </MemoryRouter>,
     );
-    expect(html).toContain('(tanpa area)');
-    // Default tertutup → nama cabang baru muncul setelah grup dibuka.
-    expect(html).not.toContain('CABANG BEBAS');
-  });
-
-  it('tanpa data menampilkan empty state, bukan crash', () => {
-    const html = renderToString(
-      <MemoryRouter>
-        <Dashboard {...base} positions={[]} masterData={{}} />
-      </MemoryRouter>,
-    );
-    expect(html).toContain('Belum ada data jabatan');
+    expect(html).toContain('Belum ada data');
   });
 
   it('rail Dokumen terbaru sudah dihapus', () => {

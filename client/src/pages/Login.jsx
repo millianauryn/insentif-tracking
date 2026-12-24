@@ -63,7 +63,7 @@ export default function Login() {
         <div className="auth-brand-body">
           <h2>Rekap insentif yang rapi, dari draft sampai final.</h2>
           <p className="auth-lead">
-            Catat target, capaian, dan insentif per wilayah, sales, dan periode — lalu cetak
+            Catat target, capaian, dan insentif per wilayah, sales, dan periode, lalu cetak
             dokumennya dalam format yang sudah disetujui.
           </p>
           <ul className="auth-points">

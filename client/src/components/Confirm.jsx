@@ -44,11 +44,11 @@ export function ConfirmProvider({ children }) {
               <AlertTriangle size={16} className="mt-0.5 shrink-0" />
               <p className="whitespace-pre-line leading-relaxed">{req.message}</p>
             </div>
-            <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
-              <Button className="button secondary" onClick={() => answer(false)}>
+            <div className="flex justify-end gap-2 border-t border-rule pt-4">
+              <Button variant="secondary" onClick={() => answer(false)}>
                 {req.cancelLabel}
               </Button>
-              <Button className="button primary" onClick={() => answer(true)}>
+              <Button variant={req.tone === 'brand' ? 'default' : 'destructive'} onClick={() => answer(true)}>
                 {req.confirmLabel}
               </Button>
             </div>
