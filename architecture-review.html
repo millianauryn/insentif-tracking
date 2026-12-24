@@ -1,0 +1,739 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Architecture Review - Incentive Tracking</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <style>
+    .mermaid { background: #fafafa; border-radius: 8px; padding: 1rem; }
+    .card { transition: transform 0.2s, box-shadow 0.2s; }
+    .card:hover { transform: translateY(-2px); box-shadow: 0 10px 25px rgba(0,0,0,0.1); }
+    .badge-strong { background: #dc2626; color: white; }
+    .badge-worth { background: #ea580c; color: white; }
+    .badge-spec { background: #6b7280; color: white; }
+    .adr-warning { background: #fef3c7; border: 1px solid #f59e0b; border-radius: 6px; padding: 0.75rem; margin: 0.75rem 0; font-size: 0.875rem; }
+    .diagram-container { display: flex; gap: 1rem; flex-wrap: wrap; }
+    .diagram-box { flex: 1; min-width: 300px; }
+    .code-block { background: #1e1e1e; color: #d4d4d4; padding: 1rem; border-radius: 6px; font-family: 'Fira Code', monospace; font-size: 0.8rem; overflow-x: auto; white-space: pre; }
+  </style>
+</head>
+<body class="bg-gray-50 text-gray-900">
+  <header class="bg-white border-b border-gray-200 sticky top-0 z-50">
+    <div class="max-w-7xl mx-auto px-4 py-4">
+      <h1 class="text-2xl font-bold text-gray-900">Architecture Review — Incentive Tracking</h1>
+      <p class="text-gray-600 mt-1">Generated: 2026-12-01</p>
+    </div>
+  </header>
+
+  <main class="max-w-7xl mx-auto px-4 py-8">
+    <section class="mb-12">
+      <h2 class="text-xl font-semibold mb-4">Executive Summary</h2>
+      <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+        <div class="bg-white rounded-lg border border-gray-200 p-6">
+          <h3 class="font-semibold text-gray-700">7 Candidates</h3>
+          <p class="text-3xl font-bold text-red-600 mt-1">3 Must Fix</p>
+          <p class="text-sm text-gray-500 mt-2">Shallow modules causing friction</p>
+        </div>
+        <div class="bg-white rounded-lg border border-gray-200 p-6">
+          <h3 class="font-semibold text-gray-700">Leverage</h3>
+          <p class="text-3xl font-bold text-orange-600 mt-1">2 Worth Exploring</p>
+          <p class="text-sm text-gray-500 mt=2">High leverage if deepened</p>
+        </div>
+        <div class="bg-white rounded-lg border border-gray-200 p-6">
+          <h3 class="font-semibold text-gray-700">Speculative</h3>
+          <p class="text-3xl font-bold text-gray-600 mt-1">2 Nice to Have</p>
+          <p class="text-sm text-gray-500 mt=2">Low risk, incremental value</p>
+        </div>
+        <div class="bg-white rounded-lg border border-gray-200 p-6">
+          <h3 class="font-semibold text-gray-700">Top Priority</h3>
+          <p class="text-3xl font-bold text-red-600 mt-1">App.jsx → Documents module</p>
+          <p class="text-sm text-gray-500 mt=2">God module, 50+ props</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="mb-12">
+      <h2 class="text-xl font-semibold mb-4">Architecture Overview (Current)</h2>
+      <div class="bg-white rounded-lg border border-gray-200 p-6">
+        <div class="mermaid">
+graph TD
+    subgraph Client["Client (React 19 + Vite)"]
+        App["App.jsx<br/>(God Module, 391 lines)"]
+        DocState["useDocumentState hook<br/>(26 exported values)"]
+        Docs["Documents.jsx<br/>(1027 lines, 50+ props)"]
+        Insetif["Insetif.jsx<br/>(1147 lines)"]
+        Master["Master.jsx"]
+        Aglis["AglisSync.jsx"]
+    end
+
+    subgraph Server["Server (Express 5 + SQLite)"]
+        Idx["index.js<br/>(God Module, 464 lines)"]
+        Auth["auth.js / middleware.js"]
+        DocsR["documents.js"]
+        MasterR["master-data.js"]
+        AglisR["aglis.js + aglis-sync.cjs + aglis-worker.cjs"]
+    end
+
+    App --> DocState
+    App --> Docs
+    App --> Insetif
+    App --> Master
+    App --> Aglis
+    DocState --> Docs
+    Docs --> DocState
+    Idx --> Auth
+    Idx --> DocsR
+    Idx --> MasterR
+    Idx --> AglisR
+        </div>
+      </div>
+    </section>
+
+    <section class="mb-12">
+      <h2 class="text-xl font-semibold mb-4">Candidates for Deepening</h2>
+
+      <!-- Candidate 1 -->
+      <article class="card bg-white rounded-lg border border-gray-200 p-6 mb-8">
+        <div class="flex items-start justify-between mb-4">
+          <div>
+            <h3 class="text-lg font-semibold">1. App.jsx → Extract Document Module</h3>
+            <span class="badge-strong px-2 py-0.5 rounded text-xs ml-2">Must Fix</span>
+          </div>
+        </div>
+        <p class="text-gray-600 mb-4"><strong>Files:</strong> <code>client/src/App.jsx</code>, <code>client/src/hooks/useDocumentState.js</code>, <code>client/src/pages/Documents.jsx</code></p>
+
+        <h4 class="font-semibold mb-2">Problem</h4>
+        <p class="text-gray-600 mb-4">App.jsx is a <strong>god module</strong> (391 lines). It pulls 26 values from <code>useDocumentState</code>, defines 12 callbacks (<code>saveDraft</code>, <code>updateDraft</code>, <code>loadDocument</code>, <code>cancelEdit</code>, etc.), and passes <strong>50+ props</strong> to <code>Documents</code> (lines 218-290 duplicated for 'sales' and 'bm'). The interface is nearly as complex as the implementation — a classic <strong>shallow module</strong>. Deletion test: deleting App.jsx would concentrate complexity, not move it — it's earning its keep but in the wrong place.</p>
+
+        <h4 class="font-semibold mb-2">Solution</h4>
+        <p class="text-gray-600 mb-4">Extract a <strong>Document module</strong> with a small interface:<br>
+        <code>DocumentEditor</code> — owns all document state, CRUD, and rendering.<br>
+        <code>DocumentList</code> — handles list/filter/pagination (currently in Insetif).<br>
+        App.jsx becomes a pure router + layout coordinator (<strong>~100 lines</strong>).</p>
+
+        <div class="diagram-container my-6">
+          <div class="diagram-box">
+            <h5 class="font-semibold mb-2">Before (Shallow)</h5>
+            <div class="mermaid">
+graph TD
+    App["App.jsx (391 lines)"]
+    Hook["useDocumentState (26 values)"]
+    Docs["Documents.jsx (50+ props)"]
+    Insetif["Insetif.jsx (1147 lines)"]
+    App --> Hook
+    App --> Docs
+    App --> Insetif
+    Hook --> Docs
+    style App fill:#fecaca
+    style Hook fill:#fecaca
+    style Docs fill:#fecaca
+            </div>
+          </div>
+          <div class="diagram-box">
+            <h5 class="font-semibold mb-2">After (Deep)</h5>
+            <div class="mermaid">
+graph TD
+    App["App.jsx (~100 lines)<br/>Router + Layout"]
+    DocMod["Document Module"]
+    DocEdit["DocumentEditor<br/>(state + CRUD + render)"]
+    DocList["DocumentList<br/>(filter + paginate)"]
+    Insetif["Insetif.jsx<br/>(uses DocList)"]
+    App --> DocMod
+    DocMod --> DocEdit
+    DocMod --> DocList
+    Insetif --> DocList
+    style App fill:#bbf7d0
+    style DocMod fill:#bbf7d0
+    style DocEdit fill:#bbf7d0
+    style DocList fill:#bbf7d0
+            </div>
+          </div>
+        </div>
+
+        <h4 class="font-semibold mb-2">Benefits</h4>
+        <ul class="list-disc list-inside text-gray-600 mb-4 space-y-1">
+          <li><strong>Locality</strong>: Document state, CRUD, and rendering co-located. Fix once, fixed everywhere.</li>
+          <li><strong>Leverage</strong>: DocumentEditor reused for 'sales' and 'bm' (no prop duplication).</li>
+          <li><strong>Testability</strong>: DocumentEditor testable in isolation with its own interface.</li>
+          <li><strong>Locality for App.jsx</strong>: Becomes pure router (~100 lines), easy to verify.</li>
+        </ul>
+
+        <h4 class="font-semibold mb-2">If We Skip It</h4>
+        <p class="text-gray-600">App.jsx continues growing. Every new page (e.g., future 'BM Detail') adds more props to Documents. Bugs in document logic spread across App.jsx, hook, and Documents.jsx — no locality.</p>
+      </article>
+
+      <!-- Candidate 2 -->
+      <article class="card bg-white rounded-lg border border-gray-200 p-6 mb-8">
+        <div class="flex items-start justify-between mb-4">
+          <div>
+            <h3 class="text-lg font-semibold">2. useDocumentState → Split into Deep Modules</h3>
+            <span class="badge-strong px-2 py-0.5 rounded text-xs ml-2">Must Fix</span>
+          </div>
+        </div>
+        <p class="text-gray-600 mb-4"><strong>Files:</strong> <code>client/src/hooks/useDocumentState.js</code>, <code>client/src/lib/golongan.js</code></p>
+
+        <h4 class="font-semibold mb-2">Problem</h4>
+        <p class="text-gray-600 mb-4"><code>useDocumentState</code> returns <strong>26 values</strong> (14 state + 12 actions). It mixes:<br>
+        • State management (golonganRows, criteriaRows, sales, documentId, period, kwitansi, …)<br>
+        • Derived computations (<code>computeInsentifTotal</code>)<br>
+        • API payload building (<code>buildGolonganRows</code>, <code>buildCriteriaRows</code>)<br>
+        • Row management (<code>addGolonganRow</code>, <code>removeGolonganRow</code>, <code>reorderGolonganRow</code>)<br><br>
+        The <strong>interface is as complex as the implementation</strong> — shallow module. Callers (App.jsx, Documents.jsx) must import 26 values. Deletion test: deleting the hook would concentrate complexity — it's doing too much behind one interface.</p>
+
+        <h4 class="font-semibold mb-2">Solution</h4>
+        <p class="text-gray-600 mb-4">Split into <strong>three deep modules</strong> with small interfaces:</p>
+        <div class="code-block">// 1. Pure state (no logic)
+const useDocumentFormState = () => ({
+  golonganRows, setGolonganRows,
+  criteriaRows, setCriteriaRows,
+  sales, setSales,
+  period, setPeriod,
+  kwitansi, setKwitansi,
+  documentId, setDocumentId,
+  // ... only state + setters
+});
+
+// 2. Pure computations (no state)
+const useDocumentComputations = (golonganRows) => ({
+  computeInsentifTotal: () => ...,
+  buildGolonganRows: () => buildGolonganRowsPayload(golonganRows),
+  buildCriteriaRows: () => ...
+});
+
+// 3. Row mutations (pure actions)
+const useGolonganActions = (golonganRows, setGolonganRows) => ({
+  addGolonganRow: (type) => ...,
+  removeGolonganRow: (id) => ...,
+  reorderGolonganRow: (from, to) => ...,
+  updateGolonganRow: (id, field, value) => ...
+});</div>
+
+        <div class="diagram-container my-6">
+          <div class="diagram-box">
+            <h5 class="font-semibold mb-2">Before (Shallow)</h5>
+            <div class="mermaid">
+graph LR
+    Hook["useDocumentState<br/>(26 exports)"]
+    State["State (14)"]
+    Comp["Computations (3)"]
+    Actions["Actions (9)"]
+    Hook --> State
+    Hook --> Comp
+    Hook --> Actions
+    style Hook fill:#fecaca
+            </div>
+          </div>
+          <div class="diagram-box">
+            <h5 class="font-semibold mb-2">After (Deep)</h5>
+            <div class="mermaid">
+graph LR
+    Form["useDocumentFormState<br/>(state + setters)"]
+    Comp["useDocumentComputations<br/>(pure, memoized)"]
+    Actions["useGolonganActions<br/>(pure mutations)"]
+    Form -.-> Comp
+    Form -.-> Actions
+    style Form fill:#bbf7d0
+    style Comp fill:#bbf7d0
+    style Actions fill:#bbf7d0
+            </div>
+          </div>
+        </div>
+
+        <h4 class="font-semibold mb-2">Benefits</h4>
+        <ul class="list-disc list-inside text-gray-600 mb-4 space-y-1">
+          <li><strong>Locality</strong>: Each module has one responsibility. Bugs in computation don't touch state.</li>
+          <li><strong>Testability</strong>: <code>useDocumentComputations</code> is pure — test with any input, no React needed.</li>
+          <li><strong>Leverage</strong>: <code>buildGolonganRowsPayload</code> already pure in <code>golongan.js</code> — just expose it directly.</li>
+          <li><strong>Locality for callers</strong>: Documents.jsx imports only what it needs.</li>
+        </ul>
+
+        <h4 class="font-semibold mb-2">If We Skip It</h4>
+        <p class="text-gray-600">Hook grows with every new feature (e.g., future 'import from Excel'). Tests require full React render. Computation bugs leak into state.</p>
+      </article>
+
+      <!-- Candidate 3 -->
+      <article class="card bg-white rounded-lg border border-gray-200 p-6 mb-8">
+        <div class="flex items-start justify-between mb-4">
+          <div>
+            <h3 class="text-lg font-semibold">3. server/index.js → Extract Bootstrap Modules</h3>
+            <span class="badge-strong px-2 py-0.5 rounded text-xs ml-2">Must Fix</span>
+          </div>
+        </div>
+        <p class="text-gray-600 mb-4"><strong>Files:</strong> <code>server/index.js</code> (464 lines)</p>
+
+        <h4 class="font-semibold mb-2">Problem</h4>
+        <p class="text-gray-600 mb-4"><code>index.js</code> is a <strong>god module</strong> (464 lines). It does everything:<br>
+        • DB initialization + migration + seeding (lines 44-49)<br>
+        • Helmet CSP config (lines 57-73)<br>
+        • CORS delegate with custom origin logic (lines 74-126)<br>
+        • CSRF middleware (lines 134-143)<br>
+        • Auth routes inline (lines 179-321: login, logout, change-password ×2, me, dev-login)<br>
+        • Route mounting (lines 339-360)<br>
+        • Health check (lines 363-372)<br>
+        • Static file serving + SPA fallback (lines 375-423)<br>
+        • Server start + port conflict handling (lines 429-449)<br>
+        • Graceful shutdown wiring (lines 458-462)<br><br>
+        <strong>Interface = entire application</strong>. No seams. Deletion test: deleting index.js removes the whole app — it's not a module, it's the main. But its internal structure has no seams; everything is inline.</p>
+
+        <h4 class="font-semibold mb-2">Solution</h4>
+        <p class="text-gray-600 mb-4">Extract <strong>bootstrap modules</strong> with small interfaces:</p>
+        <div class="code-block">// 1. Security middleware (CSP, CORS, CSRF)
+const createSecurityMiddleware = (allowedOrigins) => (app) => { ... }
+
+// 2. Auth routes module
+const createAuthRoutes = (db, authLimiter) => {
+  const router = express.Router();
+  router.post('/login', ...);
+  router.post('/logout', ...);
+  router.post('/change-password', ...);
+  router.get('/me', ...);
+  return router;
+};
+
+// 3. Static + SPA serving
+const createStaticServing = (clientDist) => (app) => { ... }
+
+// 4. Server lifecycle
+const createServerLifecycle = (app, db) => ({
+  start: async () => { ... },
+  shutdown: () => { ... }
+});
+
+// index.js becomes:
+const app = express();
+createSecurityMiddleware(allowedOrigins)(app);
+app.use('/api/auth', createAuthRoutes(db, authLimiter));
+app.use('/api/users', createUsersRouter(db));
+...
+createStaticServing(clientDist)(app);
+await createServerLifecycle(app, db).start();</div>
+
+        <div class="diagram-container my-6">
+          <div class="diagram-box">
+            <h5 class="font-semibold mb-2">Before (Monolith)</h5>
+            <div class="mermaid">
+graph TD
+    Idx["index.js (464 lines)"]
+    DB["DB init"]
+    Sec["Security (CSP/CORS/CSRF)"]
+    AuthR["Auth routes (inline)"]
+    Routes["Route mounting"]
+    Static["Static + SPA"]
+    Lifecycle["Start + Shutdown"]
+    Idx --> DB
+    Idx --> Sec
+    Idx --> AuthR
+    Idx --> Routes
+    Idx --> Static
+    Idx --> Lifecycle
+    style Idx fill:#fecaca
+            </div>
+          </div>
+          <div class="diagram-box">
+            <h5 class="font-semibold mb-2">After (Modular)</h5>
+            <div class="mermaid">
+graph TD
+    Idx["index.js (~80 lines)"]
+    Sec["createSecurityMiddleware"]
+    AuthR["createAuthRoutes"]
+    UserR["createUsersRouter"]
+    PosR["createPositionsRouter"]
+    MasterR["createMasterDataRouter"]
+    DocR["createDocumentsRouter"]
+    Static["createStaticServing"]
+    Life["createServerLifecycle"]
+    Idx --> Sec
+    Idx --> AuthR
+    Idx --> UserR
+    Idx --> PosR
+    Idx --> MasterR
+    Idx --> DocR
+    Idx --> Static
+    Idx --> Life
+    style Idx fill:#bbf7d0
+    style Sec fill:#bbf7d0
+    style AuthR fill:#bbf7d0
+            </div>
+          </div>
+        </div>
+
+        <h4 class="font-semibold mb-2">Benefits</h4>
+        <ul class="list-disc list-inside text-gray-600 mb-4 space-y-1">
+          <li><strong>Locality</strong>: Security config in one place. Auth routes testable in isolation.</li>
+          <li><strong>Leverage</strong>: <code>createAuthRoutes</code> reusable for test server (different DB).</li>
+          <li><strong>Testability</strong>: Each module testable in isolation. Integration test only needs <code>index.js</code> wiring.</li>
+          <li><strong>Locality for main</strong>: <code>index.js</code> becomes a readable composition (~80 lines).</li>
+        </ul>
+
+        <h4 class="font-semibold mb-2">If We Skip It</h4>
+        <p class="text-gray-600">Every new route/middleware adds to index.js. CSP changes require reading 464 lines. No way to test auth routes without full server boot.</p>
+      </article>
+
+      <!-- Candidate 4 -->
+      <article class="card bg-white rounded-lg border border-gray-200 p-6 mb-8">
+        <div class="flex items-start justify-between mb-4">
+          <div>
+            <h3 class="text-lg font-semibold">4. Documents.jsx → Split into Deep Modules</h3>
+            <span class="badge-worth px-2 py-0.5 rounded text-xs ml-2">Worth Exploring</span>
+          </div>
+        </div>
+        <p class="text-gray-600 mb-4"><strong>Files:</strong> <code>client/src/pages/Documents.jsx</code> (1027 lines)</p>
+
+        <h4 class="font-semibold mb-2">Problem</h4>
+        <p class="text-gray-600 mb-4"><code>Documents.jsx</code> receives <strong>50+ props</strong>, is 1027 lines, and mixes:<br>
+        • Golongan table rendering + drag-drop reordering<br>
+        • Kriteria table with special logic for reserved labels (CALL COMPLIANCE, GOL YG GUGUR)<br>
+        • Kwitansi card with auto-fill logic<br>
+        • AGLiS sync UI (progress bar, polling, error handling)<br>
+        • History modal<br>
+        • Print header / action bar<br>
+        • Drag-drop state (<code>dnd</code> object with 5 methods)<br><br>
+        It's a <strong>shallow component</strong> — the props interface is huge, and internal logic is tangled. Deletion test: deleting it would concentrate complexity — it's doing too much.</p>
+
+        <h4 class="font-semibold mb-2">Solution</h4>
+        <p class="text-gray-600 mb-4">Extract <strong>deep sub-modules</strong> with small interfaces:</p>
+        <div class="code-block">// 1. GolonganTable - pure rendering + actions
+const GolonganTable = ({ rows, onUpdate, onAdd, onRemove, onReorder, canEdit, masterData, salesDivisi, setSalesDivisi }) => { ... }
+
+// 2. KriteriaTable - pure rendering + special labels
+const KriteriaTable = ({ rows, onUpdate, canEdit, incentiveEditable, totalOverride, onTotalChange }) => { ... }
+
+// 3. KwitansiCard - auto-fill + manual override
+const KwitansiCard = ({ kwitansi, setKwitansi, effectiveInsentif, period, sales, selectedPosition, isSuper, masterData, canEdit }) => { ... }
+
+// 4. AglisSyncButton - self-contained
+const AglisSyncButton = ({ period, areaName, branchName, salesName, onSync, masterData }) => { ... }
+
+// 5. HistoryModal - self-contained
+const HistoryModal = ({ open, onClose, documentId, onLoad }) => { ... }
+
+// 6. DragDropContext - encapsulates dnd state
+const useDragDrop = (onReorder) => ({ dragIndex, overIndex, start, enter, over, drop, end });</div>
+
+        <div class="diagram-container my-6">
+          <div class="diagram-box">
+            <h5 class="font-semibold mb-2">Before (Shallow)</h5>
+            <div class="mermaid">
+graph TD
+    Docs["Documents.jsx (1027 lines)"]
+    Props["50+ props"]
+    Golongan["Golongan table + dnd"]
+    Kriteria["Kriteria table + reserved"]
+    Kwitansi["Kwitansi auto-fill"]
+    Aglis["Sync UI + polling"]
+    History["Modal"]
+    Props --> Docs
+    Props --> Golongan
+    Props --> Kriteria
+    Props --> Kwitansi
+    Props --> Aglis
+    Props --> History
+    style Docs fill:#fecaca
+            </div>
+          </div>
+          <div class="diagram-box">
+            <h5 class="font-semibold mb-2">After (Deep)</h5>
+            <div class="mermaid">
+graph TD
+    Docs["Documents.jsx (~200 lines)"]
+    Props["~10 props"]
+    Golongan["GolonganTable<br/>(rows, onUpdate, canEdit)"]
+    Kriteria["KriteriaTable<br/>(rows, onUpdate)"]
+    Kwitansi["KwitansiCard<br/>(kwitansi, insentif)"]
+    Aglis["AglisSyncButton<br/>(period, onSync)"]
+    History["HistoryModal<br/>(open, onClose)"]
+    Docs --> Golongan
+    Docs --> Kriteria
+    Docs --> Kwitansi
+    Docs --> Aglis
+    Docs --> History
+    style Docs fill:#bbf7d0
+            </div>
+          </div>
+        </div>
+
+        <h4 class="font-semibold mb-2">Benefits</h4>
+        <ul class="list-disc list-inside text-gray-600 mb-4 space-y-1">
+          <li><strong>Locality</strong>: Each sub-component owns its logic. Kwitansi bugs don't touch Golongan.</li>
+          <li><strong>Leverage</strong>: <code>GolonganTable</code> reusable for SPV preview (currently duplicated logic in <code>SpvDocument.jsx</code>).</li>
+          <li><strong>Testability</strong>: Each sub-component testable in isolation with minimal props.</li>
+          <li><strong>Locality for Documents</strong>: Becomes a composition (~200 lines).</li>
+        </ul>
+
+        <h4 class="font-semibold mb-2">If We Skip It</h4>
+        <p class="text-gray-600">Future features (e.g., 'duplicate document', 'bulk edit') add more props. Golongan drag-drop bugs leak into Kriteria. AGLiS sync logic tangled with print rendering.</p>
+      </article>
+
+      <!-- Candidate 5 -->
+      <article class="card bg-white rounded-lg border border-gray-200 p-6 mb-8">
+        <div class="flex items-start justify-between mb-4">
+          <div>
+            <h3 class="text-lg font-semibold">5. AGLiS Sync → Single Deep Module</h3>
+            <span class="badge-worth px-2 py-0.5 rounded text-xs ml-2">Worth Exploring</span>
+          </div>
+        </div>
+        <p class="text-gray-600 mb-4"><strong>Files:</strong> <code>server/routes/aglis.js</code>, <code>server/aglis-sync.cjs</code>, <code>server/aglis-worker.cjs</code>, <code>server/aglis-readonly.cjs</code></p>
+
+        <h4 class="font-semibold mb-2">Problem</h4>
+        <p class="text-gray-600 mb-4">AGLiS sync logic spread across <strong>4 files</strong> with <strong>fork/child_process</strong> complexity:<br>
+        • <code>aglis.js</code> (283 lines): HTTP routes, run tracking, worker pool (added recently)<br>
+        • <code>aglis-sync.cjs</code>: fetchSnapshot, fetchCriteriaFiltered, applySnapshot, canonicalPrincipals (O(n²) merge)<br>
+        • <code>aglis-worker.cjs</code>: forked child process, 5-min timeout, exit codes<br>
+        • <code>aglis-readonly.cjs</code>: read-only SQL pool, query validation<br><br>
+        The <strong>seams are leaky</strong>: <code>aglis.js</code> knows about worker internals (exit code 3221225786), <code>aglis-sync.cjs</code> calls <code>aglis-readonly.cjs</code> directly, worker forks new process per request (now pooled). No single interface for "sync AGLiS data".</p>
+
+        <h4 class="font-semibold mb-2">Solution</h4>
+        <p class="text-gray-600 mb-4">Extract a <strong>single AGLiS module</strong> with a small interface:</p>
+        <div class="code-block">// Single interface
+const createAglisModule = (db, config) => ({
+  // Master sync
+  previewMaster: () => Promise<Snapshot>,
+  syncMaster: () => Promise<RunResult>,
+  applyMaster: () => Promise<ApplyResult>,
+  applySelected: (tables, items) => Promise<ApplyResult>,
+
+  // Criteria sync
+  previewCriteria: (params) => Promise<CriteriaResult>,
+  syncCriteria: (params) => Promise<RunResult>,
+
+  // Run management
+  getRuns: () => Promise<Run[]>,
+  getRun: (runId) => Promise<RunDetail>,
+});
+
+// Internal: worker pool, SQL pool, canonicalization all private
+// Tests: mock the interface, test business logic without SQL/Worker
+</div>
+
+        <div class="diagram-container my-6">
+          <div class="diagram-box">
+            <h5 class="font-semibold mb-2">Before (Fragmented)</h5>
+            <div class="mermaid">
+graph TD
+    Routes["aglis.js (routes)"]
+    Sync["aglis-sync.cjs (logic)"]
+    Worker["aglis-worker.cjs (fork)"]
+    ReadOnly["aglis-readonly.cjs (SQL)"]
+    Routes --> Sync
+    Routes --> Worker
+    Routes --> ReadOnly
+    Sync --> ReadOnly
+    style Routes fill:#fecaca
+    style Sync fill:#fecaca
+    style Worker fill:#fecaca
+    style ReadOnly fill:#fecaca
+            </div>
+          </div>
+          <div class="diagram-box">
+            <h5 class="font-semibold mb-2">After (Deep Module)</h5>
+            <div class="mermaid">
+graph TD
+    Module["createAglisModule<br/>(single interface)"]
+    Routes["aglis.js<br/>(thin router)"]
+    Internal["Private implementation"]
+    Pool["Worker pool"]
+    SQL["Read-only pool"]
+    Canon["canonicalPrincipals"]
+    Routes --> Module
+    Module -.-> Internal
+    Internal --> Pool
+    Internal --> SQL
+    Internal --> Canon
+    style Module fill:#bbf7d0
+            </div>
+          </div>
+        </div>
+
+        <h4 class="font-semibold mb-2">Benefits</h4>
+        <ul class="list-disc list-inside text-gray-600 mb-4 space-y-1">
+          <li><strong>Locality</strong>: All AGLiS logic co-located. Worker/SQL details hidden.</li>
+          <li><strong>Leverage</strong>: Single interface reusable for CLI, scheduled jobs, HTTP.</li>
+          <li><strong>Testability</strong>: Mock the interface; test business logic without SQL/Worker.</li>
+          <li><strong>Seam discipline</strong>: One adapter (HTTP) = hypothetical. Two (HTTP + CLI) = real seam.</li>
+        </ul>
+
+        <h4 class="font-semibold mb-2">If We Skip It</h4>
+        <p class="text-gray-600">Worker pool logic leaks into routes. Adding 'incremental sync' requires touching 4 files. No way to test sync logic without VPN/DB.</p>
+      </article>
+
+      <!-- Candidate 6 -->
+      <article class="card bg-white rounded-lg border border-gray-200 p-6 mb-8">
+        <div class="flex items-start justify-between mb-4">
+          <div>
+            <h3 class="text-lg font-semibold">6. Insetif.jsx → Extract DocumentList Module</h3>
+            <span class="badge-spec px-2 py-0.5 rounded text-xs ml-2">Speculative</span>
+          </div>
+        </div>
+        <p class="text-gray-600 mb-4"><strong>Files:</strong> <code>client/src/pages/Insetif.jsx</code> (1147 lines)</p>
+
+        <h4 class="font-semibold mb-2">Problem</h4>
+        <p class="text-gray-600 mb-4"><code>Insetif.jsx</code> is 1147 lines with:<br>
+        • TopFilterBar (search, area/cabang/SPV/sales/period/divisi dropdowns)<br>
+        • Sidebar document list (sidebar + master-detail layout)<br>
+        • Detail panel with FullDocPreview (golongan + kriteria + kwitansi tables)<br>
+        • Pagination, export mode, history modal<br>
+        • Filter state (8 useState), UI state (7 useState), document loading<br><br>
+        It's the <strong>list/detail master-detail pattern</strong> but all in one component. The <code>TopFilterBar</code> is already extracted but tightly coupled via 14 props.</p>
+
+        <h4 class="font-semibold mb-2">Solution</h4>
+        <p class="text-gray-600 mb-4">Extract <code>DocumentList</code> module (shared with Documents.jsx Candidate 1):</p>
+        <div class="code-block">const DocumentList = ({
+  documents,           // filtered + paginated
+  positions,
+  masterData,
+  filters,             // { search, areaId, branchId, divisionId, spvId, salesId, periodStart, periodEnd }
+  onFilterChange,      // { setSearch, setAreaId, ... }
+  onLoad,              // (doc) => void
+  onDelete,            // (id) => void
+  onNewDoc,            // () => void
+  onExport,            // (ids) => void
+  onRefresh,           // () => void
+  activeDocId,
+  onSelectDoc,         // (id) => void
+  exportMode,
+  checkedIds,
+  onToggleCheck,
+}) => { ... }
+
+// Insetif.jsx becomes:
+const Insetif = ({ documents, setDocuments, positions, masterData, onLoad, onDelete, onNewDoc }) => {
+  const [filters, setFilters] = useState(...);
+  const [activeDocId, setActiveDocId] = useState(null);
+  const [exportMode, setExportMode] = useState(false);
+  // ...
+  return (
+    <DocumentList
+      documents={filteredDocs}
+      filters={filters}
+      onFilterChange={setFilters}
+      onLoad={onLoad}
+      onDelete={onDelete}
+      onNewDoc={onNewDoc}
+      activeDocId={activeDocId}
+      onSelectDoc={setActiveDocId}
+      exportMode={exportMode}
+      ...
+    />
+  );
+};</div>
+
+        <h4 class="font-semibold mb-2">Benefits</h4>
+        <ul class="list-disc list-inside text-gray-600 mb-4 space-y-1">
+          <li><strong>Leverage</strong>: <code>DocumentList</code> reusable in Documents page (Candidate 1) — single source for list/filter/pagination.</li>
+          <li><strong>Locality</strong>: Insetif.jsx becomes filter coordinator (~200 lines).</li>
+          <li><strong>Testability</strong>: <code>DocumentList</code> testable with mocked documents + filter changes.</li>
+        </ul>
+
+        <h4 class="font-semibold mb-2">If We Skip It</h4>
+        <p class="text-gray-600">Low risk now. But if Documents page also needs list view, duplication increases. Filter logic diverges between Insetif and Documents.</p>
+      </article>
+
+      <!-- Candidate 7 -->
+      <article class="card bg-white rounded-lg border border-gray-200 p-6 mb-8">
+        <div class="flex items-start justify-between mb-4">
+          <div>
+            <h3 class="text-lg font-semibold">7. Master Data Routes → Validation Module</h3>
+            <span class="badge-spec px-2 py-0.5 rounded text-xs ml-2">Speculative</span>
+          </div>
+        </div>
+        <p class="text-gray-600 mb-4"><strong>Files:</strong> <code>server/routes/master-data.js</code> (622 lines)</p>
+
+        <h4 class="font-semibold mb-2">Problem</h4>
+        <p class="text-gray-600 mb-4"><code>master-data.js</code> has <strong>duplicated validation logic</strong> for divisions/regions (Candidate 5 from audit). 622 lines for 5 entities (divisions, principals, brands, regions, branches). Each CRUD endpoint repeats existence checks, duplicate checks, sanitization.</p>
+
+        <h4 class="font-semibold mb-2">Solution</h4>
+        <p class="text-gray-600 mb-4">Extract <strong>validation module</strong> with small interface:</p>
+        <div class="code-block">const createMasterDataModule = (db) => ({
+  // Generic CRUD per entity
+  divisions: createCrudEntity(db, 'divisions', { required: ['name'], unique: ['name'], optional: ['code', 'is_active'] }),
+  principals: createCrudEntity(db, 'principals', { required: ['name'], unique: ['name', 'division_id'], optional: ['code', 'address', 'division_id', 'is_active'] }),
+  brands: createCrudEntity(db, 'brands', { required: ['name', 'principal_id'], unique: ['name', 'principal_id'], optional: ['is_active'] }),
+  regions: createCrudEntity(db, 'regions', { required: ['name'], unique: ['name'], optional: ['is_active'] }),
+  branches: createCrudEntity(db, 'branches', { required: ['name', 'region_id'], unique: ['name'], optional: ['code', 'address', 'city', 'region_id', 'division_ids', 'region_ids'] }),
+
+  // Junction helpers
+  linkBranchDivisions: (branchId, divisionIds) => ...,
+  linkBranchRegions: (branchId, regionIds) => ...,
+});
+
+// createCrudEntity generates: list, create, update, delete with validation
+// Schema-driven: add new entity by adding config, not 100+ lines of code
+</div>
+
+        <h4 class="font-semibold mb-2">Benefits</h4>
+        <ul class="list-disc list-inside text-gray-600 mb-4 space-y-1">
+          <li><strong>Leverage</strong>: Add new entity in ~5 lines vs 100+. Validation consistent by default.</li>
+          <li><strong>Locality</strong>: Validation logic in one place. Bug fixed once, fixed for all entities.</li>
+          <li><strong>Testability</strong>: Test <code>createCrudEntity</code> once; all entities inherit correct behavior.</li>
+        </ul>
+
+        <h4 class="font-semibold mb-2">If We Skip It</h4>
+        <p class="text-gray-600">Low risk now. But every new master entity (e.g., 'cost centers') adds 100+ lines of boilerplate. Validation bugs repeat across entities.</p>
+      </article>
+    </section>
+
+    <section class="mb-12">
+      <h2 class="text-xl font-semibold mb-4">Top Recommendation</h2>
+      <div class="bg-red-50 border border-red-200 rounded-lg p-6">
+        <h3 class="text-lg font-semibold text-red-800 mb-3">Start with: App.jsx → Document Module (Candidate 1)</h3>
+        <p class="text-red-700 mb-4"><strong>Why:</strong> Highest leverage. App.jsx is the entry point — every developer touches it. Extracting <code>DocumentEditor</code> + <code>DocumentList</code> removes 50+ props from Documents.jsx, enables reuse for 'sales'/'bm', and makes App.jsx a readable router (~100 lines).</p>
+        <p class="text-red-700 mb-4"><strong>Next:</strong> Split <code>useDocumentState</code> (Candidate 2) — it's the state backbone for the Document module. Then <code>server/index.js</code> (Candidate 3) — enables testing auth/routes without full boot.</p>
+        <p class="text-red-700"><strong>Effort:</strong> ~2 days for Candidate 1 (extract hook state + components), ~1 day for Candidate 2, ~1 day for Candidate 3.</p>
+      </div>
+    </section>
+
+    <section class="mb-12">
+      <h2 class="text-xl font-semibold mb-4">Lean Summary</h2>
+      <div class="bg-white rounded-lg border border-gray-200 p-6">
+        <ul class="list-disc list-inside text-gray-700 space-y-2">
+          <li><strong>~800 lines removable</strong> via extraction (App.jsx 290, useDocumentState 80, Documents.jsx 600, index.js 200, aglis 150, master-data 200, Insetif 300 — with overlap)</li>
+          <li><strong>3 dependencies avoidable</strong>: <code>express-validator</code> (replace with schema-driven validation in Candidate 7), worker pool logic (internalized in Candidate 5), drag-drop lib (already native HTML5 in Documents.jsx)</li>
+          <li><strong>6 shallow modules → 12 deep modules</strong>: each with small interface, single responsibility, testable in isolation</li>
+          <li><strong>Locality gained</strong>: Document logic co-located, AGLiS logic co-located, auth routes co-located, validation co-located</li>
+          <li><strong>Leverage gained</strong>: DocumentEditor reused for sales/bm, DocumentList reused for Insetif/Documents, AuthRoutes reused for test server, CrudEntity reused for all master entities</li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="mb-12">
+      <h2 class="text-xl font-semibold mb-4">ADR Conflicts</h2>
+      <div class="adr-warning">
+        <strong>⚠ ADR-001 (Dokumen sales langsung Final):</strong> Candidates 1, 2, 4 touch document creation/saving logic. ADR-001 mandates "simpan = langsung Final" — ensure extracted DocumentEditor preserves this behavior. No ADR conflict if behavior unchanged.
+      </div>
+      <div class="adr-warning">
+        <strong>⚠ ADR-001 (Delete Draft-only):</strong> Candidate 4 (Documents.jsx) handles delete. ADR-001 says "Delete Draft-only. Dokumen sales Final boleh diedit owner officer". Ensure extracted Delete logic respects this.
+      </div>
+      <div class="adr-warning">
+        <strong>⚠ Guardrail 5 (Reserved criteria labels):</strong> Candidate 2 (useDocumentState split) moves <code>buildCriteriaRows</code>. Reserved labels (<code>CALL COMPLIANCE</code>, <code>GOL YG GUGUR KURANG DARI 50%</code>) must stay enforced in the computation module.
+      </div>
+      <div class="adr-warning">
+        <strong>⚠ Guardrail 6 (divisi round-trip):</strong> Candidate 1/4 extract document form. <code>divisi</code> field must round-trip: client → server → client. Ensure extracted modules preserve the three-way sync.
+      </div>
+    </section>
+
+    <section class="mb-12">
+      <h2 class="text-xl font-semibold mb-4">Not Checked</h2>
+      <ul class="list-disc list-inside text-gray-600 space-y-1">
+        <li><code>server/aglis-readonly.cjs</code>, <code>server/aglis-worker.cjs</code> (full content)</li>
+        <li><code>client/src/components/ui/*</code> (shadcn/base-ui components)</li>
+        <li><code>server/scripts/*.js</code> (data migration scripts)</li>
+        <li><code>server/middleware.js</code> (singleton DB pattern)</li>
+        <li>Test coverage gaps (no integration test for full doc save → export flow)</li>
+        <li>Client <code>useMasterDataState</code> hook (similar shallow pattern as useDocumentState)</li>
+      </ul>
+    </section>
+  </main>
+
+  <footer class="bg-white border-t border-gray-200 py-4">
+    <div class="max-w-7xl mx-auto px-4 text-center text-gray-500 text-sm">
+      Architecture Review — Incentive Tracking — Generated with codebase-design vocabulary
+    </div>
+  </footer>
+
+  <script>
+    mermaid.initialize({ startOnLoad: true, theme: 'base', securityLevel: 'loose' });
+  </script>
+</body>
+</html>

@@ -17,6 +17,7 @@ export default function ComboSelect({
   displayValue,
   compact = false,
   id,
+  ariaLabel,
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState(null);
@@ -47,6 +48,7 @@ export default function ComboSelect({
     >
       <input
         id={id}
+        aria-label={ariaLabel}
         value={isSelect ? (query ?? displayValue) : value}
         onChange={(e) => {
           setOpen(true);

@@ -1,3 +1,16 @@
+// Konfigurasi PM2 untuk deployment production (Linux/Ubuntu — lihat
+// docs/deploy-manual.md, path /opt/insetive-tracking, log /var/log/pm2).
+//
+// PENTING untuk mesin Windows lokal ini: production di port 3002 dijalankan
+// sebagai Windows Service NSSM bernama "insetive-api" (StartType Automatic),
+// BUKAN lewat PM2. Dua-duanya mengikat 3002 -> Whoever jalan duluan, yang
+// lain crash-loop dengan "Port 3002 sudah dipakai proses lain".
+// Di Windows pakai NSSM; PM2 hanya untuk stack dev (server/ecosystem.dev.config.js).
+//
+// `exec_mode: 'fork'` wajib eksplisit: `instances` tanpa `exec_mode` membuat
+// PM2 memakai cluster_mode, yang membuat process primary native-abort saat
+// shutdown (worker thread `tarn` dari mssql) -> restart loop. Selain itu
+// cluster_mode tidak boleh untuk app SQLite satu-penulis.
 module.exports = {
   apps: [
     {
