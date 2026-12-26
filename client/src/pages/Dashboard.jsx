@@ -4,7 +4,7 @@ import { Plus, Minus, Search, ChevronDown, RotateCcw } from 'lucide-react';
 import { Button, buttonVariants } from '../components/ui/button';
 import ComboSelect from '../components/ComboSelect';
 import { cn } from 'cn';
-import { getCriteriaSummary, getDocument, listDocuments } from '../api';
+import { getCriteriaSummary, listDocuments } from '../api';
 import { branchRegionIds, cityOf } from '../lib/orgTree';
 import { docMatchesYear } from '../lib/docFilters';
 import { apiMonthsInRange } from '../lib/period';

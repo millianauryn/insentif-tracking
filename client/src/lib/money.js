@@ -1,3 +1,5 @@
+import { fmtMoney0 } from './format';
+
 // Parser uang ketat — satu-satunya aturan format angka di klien.
 // Sesuai server (routes/documents.js parseMoney): hanya "-123", "123", "123.45".
 // Nilai kosong/sampah -> null (tampil '-' / tidak ikut jumlah), bukan NaN/0 diam-diam.
@@ -29,9 +31,9 @@ export function parseMoneyInput(value) {
 }
 
 // Tampilan ribuan gaya Indonesia (titik), rupiah penuh tanpa desimal.
+// Satu logika dengan fmtMoney0; beda hanya nilai kosong -> '' (bukan '-').
 export function formatMoney(value) {
   if (value === null || value === undefined || value === '') return '';
-  const n = Number(value);
-  if (!Number.isFinite(n)) return '';
-  return n.toLocaleString('id-ID', { maximumFractionDigits: 0 });
+  const s = fmtMoney0(value);
+  return s === '-' ? '' : s;
 }

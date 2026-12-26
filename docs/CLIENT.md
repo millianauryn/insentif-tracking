@@ -127,6 +127,12 @@ Banner muncul bila salesman+periode sama terdeteksi lebih dari sekali di antara 
 ### `pages/SpvDocument.jsx` — `/documents/spv`
 Editor dokumen SPV: pilih jabatan SPV + rentang periode → preview agregasi dari dokumen anak Final (`previewSpvRows`), ubah kriteria, simpan Draft, finalisasi (snapshot baris), hapus. `toGolonganRows()` memetakan baris agregasi server ke baris tabel.
 
+### `pages/DocPreview.jsx` — pratinjau dokumen & riwayat
+`FullDocPreview` (header cetak, tabel golongan & kriteria tidak berubah) dan `HistoryBlock` (daftar riwayat), dipisah dari `Insetif.jsx` beserta helper label golongannya; `principalList` juga dari sini.
+
+### `pages/InsetifParts.jsx` — bagian Analisa Dokumen
+`RolePill` (pill jenis), `TopFilterBar` (filter atas + popover), `SidebarHeader`, dan `DocumentCard` (kartu dokumen di sidebar).
+
 ### `pages/Insetif.jsx` — `/analisa/dokumen-tersimpan`
 Daftar dokumen tersimpan dengan filter persisten (sessionStorage, tombol Reset):
 - Filter: pencarian, area, cabang, divisi, principal, SPV, sales, rentang periode.
@@ -145,6 +151,9 @@ Grafik omzet:
 
 ### `pages/Master.jsx` — `/master` (admin)
 Pengelola data master dalam satu halaman: tab/section region, cabang, divisi, principal, brand, jabatan (pohon organisasi dengan `PositionRow`), user, dan kriteria. Import workbook master + unduh template tersedia di sini. `PositionRow` me-render satu baris jabatan beserta anak-anaknya secara rekursif.
+
+### `pages/PositionRow.jsx`
+`PositionRow` (baris jabatan: indikator aktif, toggle, edit, hapus) dan `InlinePrincipalForm` (form principal inline per divisi), dipisah dari `Master.jsx` (`PositionRow` tetap di-re-export dari `Master` untuk kompatibilitas).
 
 ### `pages/PageAccessMatrix.jsx`
 Matriks role × halaman: checkbox per sel, simpan via `setPageAccess`; dipakai di Master. `PageAccessMatrix` adalah komponen tabelnya.

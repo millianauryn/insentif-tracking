@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { eq } from 'drizzle-orm';
+import { eq, lt } from 'drizzle-orm';
 import { db } from './database.ts';
 import { sessions } from './schema.ts';
 
@@ -43,6 +43,8 @@ export function hashToken(token: string): string {
 const sqlDate = (date: Date) => date.toISOString().slice(0, 19).replace('T', ' ');
 
 export async function createSession(userId: number | bigint) {
+  // Bersihkan sesi kedaluwarsa agar tabel tidak tumbuh tanpa batas (best-effort).
+  try { await db.delete(sessions).where(lt(sessions.expiresAt, sqlDate(new Date()))); } catch { /* abaikan */ }
   const token = crypto.randomBytes(32).toString('hex');
   const tokenHash = hashToken(token);
   const expires = new Date(Date.now() + 24 * 60 * 60 * 1000);
