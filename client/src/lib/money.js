@@ -28,10 +28,10 @@ export function parseMoneyInput(value) {
   return neg ? -n : n;
 }
 
-// Tampilan ribuan gaya Indonesia (titik), maksimal 2 desimal.
+// Tampilan ribuan gaya Indonesia (titik), rupiah penuh tanpa desimal.
 export function formatMoney(value) {
   if (value === null || value === undefined || value === '') return '';
   const n = Number(value);
   if (!Number.isFinite(n)) return '';
-  return n.toLocaleString('id-ID', { maximumFractionDigits: 2 });
+  return n.toLocaleString('id-ID', { maximumFractionDigits: 0 });
 }

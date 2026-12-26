@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { Button } from './ui/button';
 import Modal from './Modal';
-import { ChartLine, ChevronDown, Clock, Crown, Database, Eye, EyeOff, FileText, FolderOpen, LayoutDashboard, ClipboardList, Lock, LogOut, Menu, X } from 'lucide-react';
+import { ChartLine, ChevronDown, Clock, Crown, Database, Eye, EyeOff, FileText, FolderOpen, Home, LayoutDashboard, ClipboardList, Lock, LogOut, Menu, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { canOpenPage, firstOpenPage, PAGE_ORDER } from '../access';
 import pbgLogo from '../assets/logo-pbg.png';
@@ -54,6 +54,7 @@ export default function Layout({ title, breadcrumb = [], actions, children }) {
   const { user, logout, refreshUser } = useAuth();
   const isSuper = user?.role === 'superadmin';
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [fabLabelOpen, setFabLabelOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [docOpen, setDocOpen] = useState(false);
   const [analisaOpen, setAnalisaOpen] = useState(false);
@@ -542,6 +543,35 @@ export default function Layout({ title, breadcrumb = [], actions, children }) {
           </div>
         </form>
       </Modal>
+
+      {/* FAB kembali ke Dashboard: kiri bawah, sembunyi saat sudah di Dashboard. */}
+      {location.pathname !== '/dashboard' && (
+        <div
+          className="fixed bottom-5 left-5 z-30 flex items-center gap-2"
+          onMouseEnter={() => setFabLabelOpen(true)}
+          onMouseLeave={() => setFabLabelOpen(false)}
+          onFocus={() => setFabLabelOpen(true)}
+          onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setFabLabelOpen(false); }}
+        >
+          <button
+            type="button"
+            aria-label="Kembali ke Dashboard"
+            title="Kembali ke Dashboard"
+            onClick={() => navigate('/dashboard')}
+            className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[#1F6B50] text-white shadow-lg ring-1 ring-black/10 transition hover:bg-[#18563F] hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1F6B50] focus-visible:ring-offset-2"
+          >
+            <Home size={20} aria-hidden="true" />
+          </button>
+          {fabLabelOpen && (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none whitespace-nowrap rounded-full border border-[var(--line)] bg-white px-3 py-1.5 text-[12px] font-semibold text-[var(--ink)] shadow-md"
+            >
+              Kembali ke Dashboard
+            </span>
+          )}
+        </div>
+      )}
     </div>
   );
 }

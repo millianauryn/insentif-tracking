@@ -3,12 +3,13 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ChevronLeft, ChevronRight, Loader2, X } from 'lucide-react';
 import ComboSelect from '../components/ComboSelect';
 import { Button } from '../components/ui/button';
-import { errMsg, getDocument, listDocuments } from '../api';
+import { errMsg, getCriteriaSummary, listDocuments } from '../api';
 import { docPosition, positionBranchId } from '../lib/docHierarchy';
 import {
   CONTINUOUS_LABELS, MONTHS_SHORT, averageOf, continuousSeries, hasAny,
   monthlyCapaian, monthlyTotals, niceTicks, shortMoney, shortPercent, yearSeries,
 } from '../lib/omzetSeries';
+import { fmtMoney0 } from '../lib/format';
 
 const MONTHS_FULL = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
 
@@ -62,6 +63,12 @@ export function LineChart({
   const x = (i) => P.l + (i * (W - P.l - P.r)) / Math.max(1, n - 1);
   const y = (v) => P.t + (H - P.t - P.b) * (1 - (Number(v) || 0) / top);
   const fmt = unit === 'pct' ? shortPercent : shortMoney;
+  // Nilai data (tooltip/judul titik) selalu rupiah penuh; sumbu tetap singkatan.
+  const fmtFull = (v) => {
+    if (unit === 'pct') return shortPercent(v);
+    const n = Number(v);
+    return `${n < 0 ? '-Rp ' : 'Rp '}${fmtMoney0(Math.abs(n))}`;
+  };
   const linePath = (seg) => seg.map((p, k) => `${k ? 'L' : 'M'}${x(p.i).toFixed(1)},${y(p.v).toFixed(1)}`).join(' ');
   const areaPath = (seg) => {
     if (seg.length < 2) return '';
@@ -132,9 +139,9 @@ export function LineChart({
           />
           {seg.map((p) => {
             const prev = seg.find((q) => q.i === p.i - 1);
-            const parts = [`${labels[p.i]}: ${fmt(p.v)}`];
-            if (prev) parts.push(`Transisi: ${p.v - prev.v >= 0 ? '+' : ''}${fmt(p.v - prev.v)}`);
-            if (average !== null) parts.push(`vs rata-rata: ${p.v - average >= 0 ? '+' : ''}${fmt(p.v - average)}`);
+            const parts = [`${labels[p.i]}: ${fmtFull(p.v)}`];
+            if (prev) parts.push(`Transisi: ${p.v - prev.v >= 0 ? '+' : ''}${fmtFull(p.v - prev.v)}`);
+            if (average !== null) parts.push(`vs rata-rata: ${p.v - average >= 0 ? '+' : ''}${fmtFull(p.v - average)}`);
             return (
               <circle
                 key={p.i}
@@ -179,7 +186,7 @@ export function LineChart({
           <p key={t.label} className="mt-1 flex items-center gap-1.5 text-[10.5px] text-slate-300">
             <span className="inline-block h-2 w-2 shrink-0 rounded-full" style={{ background: t.color }} aria-hidden="true" />
             <span className="flex-1">{t.label}</span>
-            <span className="font-bold text-white">{fmt(t.value)}</span>
+            <span className="font-bold text-white">{fmtFull(t.value)}</span>
           </p>
         ))}
         {onPointClick && (
@@ -277,12 +284,10 @@ export default function AnalisaDokumen({ positions = [], masterData = {} }) {
           const yr = Number(String(d.period || '').slice(0, 4));
           return yr >= year - 1 && yr <= year + 1;
         });
-        const pairs = await Promise.all(relevant.map((d) => getDocument(d.id)
-          .then((r) => [d.id, r.document])
-          .catch(() => [d.id, null])));
+        const summaries = await getCriteriaSummary(relevant.map((d) => d.id));
         if (!alive) return;
         const next = new Map();
-        pairs.forEach(([id, doc]) => { if (doc) next.set(id, doc); });
+        summaries.forEach((s) => next.set(s.id, { id: s.id, criteria_rows: s.criteria_rows }));
         setDetailById(next);
       })
       .catch((err) => { if (alive) setError(errMsg(err)); })
@@ -473,14 +478,14 @@ export default function AnalisaDokumen({ positions = [], masterData = {} }) {
               <p className="mb-0.5 text-[10.5px] text-ink-500">Disambung dari Desember {year - 1} sampai Januari {year + 1}.</p>
               <Legend items={[
                 { label: `${year}`, color: '#047857' },
-                ...(avg.value !== null ? [{ label: `Rata-rata ${year - 1}: ${shortMoney(avg.value)} (${avg.count} bln)`, color: '#D97706', dashed: true }] : []),
+                ...(avg.value !== null ? [{ label: `Rata-rata ${year - 1}: Rp ${fmtMoney0(avg.value)} (${avg.count} bln)`, color: '#D97706', dashed: true }] : []),
               ]} />
               <LineChart
                 labels={CONTINUOUS_LABELS}
                 lines={[{ label: String(year), tipLabel: `${salesName ? 'Omzet' : 'Total Omzet'} ${year}`, color: '#047857', values: continuous }]}
                 tooltipTitleFor={(i) => (i === 0 ? `Desember ${year - 1}` : i === 13 ? `Januari ${year + 1}` : `${MONTHS_FULL[i - 1]} ${year}`)}
                 average={avg.value}
-                averageLabel={avg.value !== null ? `Rata-rata ${year - 1}: ${shortMoney(avg.value)} (${avg.count} bln)` : ''}
+                averageLabel={avg.value !== null ? `Rata-rata ${year - 1}: Rp ${fmtMoney0(avg.value)} (${avg.count} bln)` : ''}
                 unit={unit}
                 showStartBand={has2025}
                 highlightIndex={month !== null ? month + 1 : null}

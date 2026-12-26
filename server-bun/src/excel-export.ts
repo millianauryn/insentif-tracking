@@ -220,10 +220,16 @@ function buildDetailSheet(workbook: ExcelJS.Workbook, doc: any, sheetName: strin
   };
 }
 
-export async function buildExportWorkbook(documents: any[]): Promise<ExcelJS.Workbook> {
-  const workbook = new ExcelJS.Workbook();
-  workbook.creator = 'Insetive Tracking';
-  workbook.calcProperties.fullCalcOnLoad = true;
+export type ExportContext = {
+  principals: Map<string, string>;
+  brands: Map<string, string>;
+  positionById: Map<string, any>;
+  positionByName: Map<string, any>;
+};
+
+// Ambil peta referensi dari DB (dipanggil di thread utama; hasil konteks
+// diteruskan ke worker pembangun workbook).
+export async function resolveExportContext(documents: any[]): Promise<ExportContext> {
 
   const refPrincipalIds = new Set<number>();
   const refBrandIds = new Set<number>();
@@ -253,6 +259,21 @@ export async function buildExportWorkbook(documents: any[]): Promise<ExcelJS.Wor
     : [];
   const positionById = new Map<string, any>(positionRows.map((p) => [String(p.id), p]));
   const positionByName = new Map<string, any>([...positionById.values()].map((p: any) => [String(p.name).toUpperCase(), p]));
+  return { principals: principalsMap, brands: brandsMap, positionById, positionByName };
+}
+
+export async function buildExportWorkbook(documents: any[]): Promise<ExcelJS.Workbook> {
+  const ctx = await resolveExportContext(documents);
+  return buildExportWorkbookFromData(documents, ctx);
+}
+
+// Pembangunan workbook murni dari data + konteks (aman di worker thread).
+export function buildExportWorkbookFromData(documents: any[], ctx: ExportContext): ExcelJS.Workbook {
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = 'Insetive Tracking';
+  workbook.calcProperties.fullCalcOnLoad = true;
+  const { positionById, positionByName } = ctx;
+  const positionMaps = { principals: ctx.principals, brands: ctx.brands };
 
   const meta: Array<{ doc: any; sheetName: string; code: string; position?: any }> = [];
   documents.forEach((doc, index) => {

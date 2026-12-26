@@ -1,14 +1,14 @@
 ﻿import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Plus, Minus, Search, ChevronDown } from 'lucide-react';
+import { Plus, Minus, Search, ChevronDown, RotateCcw } from 'lucide-react';
 import { Button, buttonVariants } from '../components/ui/button';
 import ComboSelect from '../components/ComboSelect';
 import { cn } from 'cn';
-import { getDocument, listDocuments } from '../api';
+import { getCriteriaSummary, getDocument, listDocuments } from '../api';
 import { branchRegionIds, cityOf } from '../lib/orgTree';
 import { docMatchesYear } from '../lib/docFilters';
 import { apiMonthsInRange } from '../lib/period';
-import { fmtNum } from '../lib/format';
+import { fmtNum, fmtMoney0 } from '../lib/format';
 
 import { divisiColor } from '../lib/divisiColor';
 import { canCreateDocument } from '../access';
@@ -18,7 +18,7 @@ const isFinal = (s) => String(s || '').toLowerCase() === 'final';
 const isDraft = (s) => String(s || '').toLowerCase() === 'draft';
 // 0 = SPV, 1 = Sales: dipakai untuk urutan matriks (SPV selalu di atas).
 const kindRank = (docs) => (docs.some((d) => d.doc_kind === 'spv') ? 0 : 1);
-const rp = (n) => (n === null || n === undefined || n === '' ? '-' : `Rp ${fmtNum(n)}`);
+const rp = (n) => (n === null || n === undefined || n === '' ? '-' : `Rp ${fmtMoney0(n)}`);
 
 // Matriks bulanan: label pendek seperti lembar rekap, label asli tetap di title.
 const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
@@ -87,7 +87,24 @@ export default function Dashboard({ documents = [], user, positions = [], master
   const [jabatanFilter, setJabatanFilter] = useState('all'); // all | sales | spv
   const [detailById, setDetailById] = useState(() => new Map());
   const [hoverMonthCol, setHoverMonthCol] = useState(null);
-  const [collapsedPeople, setCollapsedPeople] = useState(() => new Set());
+  // Matriks per orang default tertutup (dirender hanya saat dibuka) agar halaman ringan.
+  // Keadaan terbuka disimpan di sessionStorage: tetap terbuka saat pindah halaman
+  // dan kembali; reset lewat tombol melayang di kanan bawah.
+  const [expandedPeople, setExpandedPeople] = useState(() => {
+    try {
+      const raw = sessionStorage.getItem('dashboard-expanded-people');
+      const arr = raw ? JSON.parse(raw) : [];
+      return new Set(Array.isArray(arr) ? arr.filter((x) => typeof x === 'string') : []);
+    } catch { return new Set(); }
+  });
+  const [resetLabelOpen, setResetLabelOpen] = useState(false);
+  useEffect(() => {
+    try {
+      if (expandedPeople.size) sessionStorage.setItem('dashboard-expanded-people', JSON.stringify([...expandedPeople]));
+      else sessionStorage.removeItem('dashboard-expanded-people');
+    } catch { /* storage penuh/diblokir: state tetap jalan sesi ini */ }
+  }, [expandedPeople]);
+  const resetExpanded = () => setExpandedPeople(new Set());
 
   const navigate = useNavigate();
 
@@ -169,28 +186,27 @@ export default function Dashboard({ documents = [], user, positions = [], master
     [docs],
   );
 
-  // Rincian per dokumen (baris kriteria) untuk matriks. Cache per id supaya tidak
-  // menembak ulang saat filter berubah.
-  // shortcut: satu request per dokumen; pindah ke endpoint ringkasan kalau dokumen > ~200.
+  // Rincian kriteria per dokumen untuk matriks, satu request ringkasan untuk
+  // semua dokumen pending. Cache per id supaya tidak menembak ulang saat filter berubah.
   const detailRef = useRef(detailById);
   useEffect(() => { detailRef.current = detailById; }, [detailById]);
   useEffect(() => {
-    const pending = filteredDocs.filter((d) => !detailRef.current.has(d.id));
+    // Hanya dokumen milik orang yang dibuka yang perlu rincian kriterianya.
+    const pending = filteredDocs.filter((d) => expandedPeople.has(d.salesman || '-') && !detailRef.current.has(d.id));
     if (!pending.length) return undefined;
     let alive = true;
-    Promise.all(pending.map((d) => getDocument(d.id)
-      .then((res) => [d.id, res.document])
-      .catch(() => [d.id, null])))
-      .then((pairs) => {
+    getCriteriaSummary(pending.map((d) => d.id))
+      .then((summaries) => {
         if (!alive) return;
         setDetailById((prev) => {
           const next = new Map(prev);
-          pairs.forEach(([id, doc]) => { if (doc) next.set(id, doc); });
+          summaries.forEach((s) => next.set(s.id, { id: s.id, criteria_rows: s.criteria_rows }));
           return next;
         });
-      });
+      })
+      .catch(() => {});
     return () => { alive = false; };
-  }, [filteredDocs]);
+  }, [filteredDocs, expandedPeople]);
 
   // Urutan baris kriteria: urutan tetap di atas, sisanya menyusul sesuai sort_order.
   // Call Compliance hanya tampil di detail dokumen, bukan di matriks.
@@ -264,7 +280,7 @@ export default function Dashboard({ documents = [], user, positions = [], master
       return <span className={target > 0 && pct >= 100 ? 'matrix-ok' : 'matrix-muted'}>{target > 0 ? `${pct.toFixed(0)}%` : '-'}</span>;
     }
     if (formatMode === 'nilai') {
-      return <span className="num">{fmtNum(row.achievement_value)}</span>;
+      return <span className="num">{label === 'TOTAL OMZET' ? fmtMoney0(row.achievement_value) : fmtNum(row.achievement_value)}</span>;
     }
     if (target <= 0 && pct < 100) return gugurMark();
     return pct >= 100
@@ -427,7 +443,7 @@ export default function Dashboard({ documents = [], user, positions = [], master
                       ? { bg: '#E8EEFD', fg: '#1D4ED8', border: '#A9BEEF', dot: '#1D4ED8' }
                       : { bg: '#E7F4EE', fg: '#0C5848', border: '#9CC9B8', dot: '#1F6B50' };
                     const personKey = person.name;
-                    const collapsed = collapsedPeople.has(personKey);
+                    const collapsed = !expandedPeople.has(personKey);
                     return (
                       <article key={person.name} className="matrix-block">
                         <div className="flex items-center gap-1 pr-1.5">
@@ -436,7 +452,7 @@ export default function Dashboard({ documents = [], user, positions = [], master
                           className="matrix-head matrix-head-btn min-w-0 flex-1"
                           aria-expanded={!collapsed}
                           title={collapsed ? 'Tampilkan matriks' : 'Sembunyikan matriks'}
-                          onClick={() => setCollapsedPeople((prev) => {
+                          onClick={() => setExpandedPeople((prev) => {
                             const next = new Set(prev);
                             if (next.has(personKey)) next.delete(personKey);
                             else next.add(personKey);
@@ -510,6 +526,35 @@ export default function Dashboard({ documents = [], user, positions = [], master
             ) : <EmptyState title="Belum ada data" copy="Dokumen sales atau SPV akan tampil di sini setelah dibuat." />}
           </div>
       </article>
+
+      {/* Reset matriks terbuka: tombol melayang kanan bawah, hanya tampil bila ada yang terbuka. */}
+      {expandedPeople.size > 0 && (
+        <div
+          className="fixed bottom-5 right-5 z-30 flex items-center gap-2"
+          onMouseEnter={() => setResetLabelOpen(true)}
+          onMouseLeave={() => setResetLabelOpen(false)}
+          onFocus={() => setResetLabelOpen(true)}
+          onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setResetLabelOpen(false); }}
+        >
+          {resetLabelOpen && (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none whitespace-nowrap rounded-full border border-[var(--line)] bg-white px-3 py-1.5 text-[12px] font-semibold text-[var(--ink)] shadow-md"
+            >
+              Tutup Semua
+            </span>
+          )}
+          <button
+            type="button"
+            aria-label="Tutup semua matriks (reset)"
+            title="Tutup semua matriks (reset)"
+            onClick={resetExpanded}
+            className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-[var(--line)] bg-white text-[#18563F] shadow-lg transition hover:bg-[#F0F5F2] hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1F6B50] focus-visible:ring-offset-2"
+          >
+            <RotateCcw size={20} aria-hidden="true" />
+          </button>
+        </div>
+      )}
 
     </>
   );

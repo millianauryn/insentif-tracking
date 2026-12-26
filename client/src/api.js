@@ -226,6 +226,18 @@ export function listDocuments(params = { limit: 500 }) {
   return apiRequest('/api/documents', { params })
 }
 
+// Ringkasan kriteria banyak dokumen dalam satu request (Dashboard & Grafik Omzet).
+export async function getCriteriaSummary(ids) {
+  const unique = [...new Set((ids || []).map(Number).filter(Number.isInteger))];
+  const summaries = [];
+  for (let i = 0; i < unique.length; i += 200) {
+    const chunk = unique.slice(i, i + 200);
+    const res = await apiRequest('/api/documents/criteria-summary', { params: { ids: chunk.join(',') } });
+    summaries.push(...(res.summaries || []));
+  }
+  return summaries;
+}
+
 export function listDocumentFormats() {
   return apiRequest('/api/document-formats')
 }

@@ -141,6 +141,7 @@ export function divisionFromSalesman(salesman: string | null | undefined): { cod
 export type WorkbookSheet = ParsedIncentive & {
   sheet: string;
   type: 'sales' | 'spv' | 'rekap';
+  spv_name: string;
   hidden: boolean;
   error?: string;
 };
@@ -149,17 +150,20 @@ export type WorkbookSheet = ParsedIncentive & {
 export function classifyWorksheet(ws: ExcelJS.Worksheet): WorkbookSheet {
   const meta: Record<string, string> = {};
   for (let r = 1; r <= 10; r += 1) {
-    const m = /^(WILAYAH|SALESMAN|SUPERVISOR|PRODUK|BULAN)\s*:\s*(.+)$/i.exec(cellText(ws.getRow(r).getCell(1).value));
+    const m = /^(WILAYAH|SALESMAN|SUPERVISOR|JABATAN|NAMA PEJABAT|PRODUK|BULAN)\s*:\s*(.+)$/i.exec(cellText(ws.getRow(r).getCell(1).value));
     if (m) meta[m[1].toUpperCase()] = m[2].trim();
   }
   const hidden = ['hidden', 'veryHidden'].includes(String((ws as any).state || ''));
+  // Header SPV di file asli: "JABATAN : SUPERVISOR" + "NAMA PEJABAT : <nama>".
+  const spvName = meta['NAMA PEJABAT'] || meta.SUPERVISOR || '';
+  const isSpv = /SUPERVISOR/i.test(meta.JABATAN || '') || !!meta.SUPERVISOR || (!!meta['NAMA PEJABAT'] && !meta.SALESMAN);
   try {
     const parsed = parseIncentiveSheet(ws);
-    const type = meta.SUPERVISOR ? 'spv' : (parsed.salesman ? 'sales' : 'rekap');
-    return { sheet: ws.name, type, hidden, ...parsed };
+    const type = isSpv ? 'spv' : (parsed.salesman ? 'sales' : 'rekap');
+    return { sheet: ws.name, type, spv_name: isSpv ? spvName : '', hidden, ...parsed };
   } catch (err: any) {
     return {
-      sheet: ws.name, type: 'rekap' as const, hidden,
+      sheet: ws.name, type: 'rekap' as const, spv_name: '', hidden,
       salesman: '', wilayah: '', product: '', period: '',
       golongan_rows: [], criteria_rows: [], insentif_total: null,
       error: err?.message || 'Gagal membaca sheet',

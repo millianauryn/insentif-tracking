@@ -20,7 +20,7 @@ describe('parseMoneyInput', () => {
 describe('formatMoney', () => {
   it('memakai pemisah ribuan', () => {
     expect(formatMoney(960000)).toBe('960.000');
-    expect(formatMoney('158076.92')).toBe('158.076,92');
+    expect(formatMoney('158076.92')).toBe('158.077');
     expect(formatMoney('')).toBe('');
   });
 });

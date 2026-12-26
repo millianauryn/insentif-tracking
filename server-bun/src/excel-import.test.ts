@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import ExcelJS from 'exceljs';
-import { parseIncentiveWorkbook, parseWorkbookSheet, previewSheetGrid, divisionFromSalesman } from './excel-import.ts';
+import { parseIncentiveWorkbook, parseIncentiveWorkbookAll, parseWorkbookSheet, previewSheetGrid, divisionFromSalesman } from './excel-import.ts';
 
 // Workbook tiruan berformat sama dengan laporan insentif asli.
 function sampleWorkbook(): ExcelJS.Workbook {
@@ -102,6 +102,21 @@ describe('divisionFromSalesman', () => {
     expect(divisionFromSalesman('LIPB51-AYIK')).toBeNull();
     expect(divisionFromSalesman('')).toBeNull();
     expect(divisionFromSalesman(null)).toBeNull();
+  });
+});
+
+describe('classifyWorksheet (header SPV file asli)', () => {
+  it('JABATAN: SUPERVISOR + NAMA PEJABAT terdeteksi sebagai spv dengan spv_name', () => {
+    const wb = sampleWorkbook();
+    const ws = wb.getWorksheet('Sheet1')!;
+    // Ubah header sales menjadi header SPV seperti file asli.
+    ws.getCell('A3').value = 'JABATAN : SUPERVISOR';
+    ws.getCell('A4').value = 'NAMA PEJABAT : PUPUT HANDAYANI';
+    const all = parseIncentiveWorkbookAll(wb);
+    expect(all[0].type).toBe('spv');
+    expect(all[0].spv_name).toBe('PUPUT HANDAYANI');
+    // Sheet sales biasa tetap sales tanpa spv_name.
+    expect(parseIncentiveWorkbookAll(sampleWorkbook())[0]).toMatchObject({ type: 'sales', spv_name: '' });
   });
 });
 

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { authDerive, requirePage, requireUser } from '../middleware.ts';
 import { forbidden, notFound, unprocessable, ApiError } from '../http.ts';
-import { buildExportWorkbook } from '../excel-export.ts';
+import { buildExportWorkbookFromData, resolveExportContext } from '../excel-export.ts';
 import { db } from '../db.ts';
 import { documentCriteriaRows, golonganRows, incentiveDocuments } from '../schema.ts';
 import type { AuthUser } from '../types.ts';
@@ -42,12 +42,95 @@ async function buildExportBuffer(ids: number[], user: AuthUser): Promise<Buffer>
   }));
 
   try {
-    const workbook = await buildExportWorkbook(documents);
-    return Buffer.from(await workbook.xlsx.writeBuffer());
+    return await buildExportBufferInWorker(documents);
   } catch (error) {
     console.error('Export Excel gagal:', error);
     throw new ApiError(500, 'EXPORT_FAILED', 'Gagal membuat file Excel.');
   }
+}
+
+// Pembuatan workbook di worker thread (antrean satu proses): event loop utama
+// tetap bebas melayani request lain. EXPORT_WORKER=off untuk jalur lama.
+type ExportTask = { documents: any[]; contextForWorker?: any; resolve: (b: Buffer) => void; reject: (e: any) => void };
+const exportTaskQueue: ExportTask[] = [];
+let exportWorker: Worker | null = null;
+let exportWorkerBusy = false;
+let exportTaskTimer: ReturnType<typeof setTimeout> | null = null;
+const EXPORT_WORKER_TIMEOUT_MS = 120_000;
+
+function getExportWorker(): Worker {
+  if (!exportWorker) {
+    exportWorker = new Worker(new URL('../excel-export-worker.ts', import.meta.url));
+    exportWorker.onmessage = (event: MessageEvent) => {
+      const task = pendingExportTask;
+      pendingExportTask = null;
+      exportWorkerBusy = false;
+      if (exportTaskTimer) { clearTimeout(exportTaskTimer); exportTaskTimer = null; }
+      const data: any = event.data;
+      if (task) {
+        if (data?.ok && data.buffer) task.resolve(Buffer.from(data.buffer));
+        else task.reject(new Error(data?.error || 'Gagal membuat file Excel.'));
+      }
+      pumpExportWorker();
+    };
+    exportWorker.onerror = (err: any) => {
+      console.error('Export worker error:', err?.message || err);
+      try { exportWorker?.terminate(); } catch { /* abaikan */ }
+      exportWorker = null;
+      const task = pendingExportTask;
+      pendingExportTask = null;
+      exportWorkerBusy = false;
+      if (exportTaskTimer) { clearTimeout(exportTaskTimer); exportTaskTimer = null; }
+      if (task) task.reject(new Error('Export worker gagal'));
+      pumpExportWorker();
+    };
+  }
+  return exportWorker;
+}
+
+let pendingExportTask: ExportTask | null = null;
+
+function pumpExportWorker(): void {
+  if (exportWorkerBusy) return;
+  const task = exportTaskQueue.shift();
+  if (!task) return;
+  exportWorkerBusy = true;
+  pendingExportTask = task;
+  exportTaskTimer = setTimeout(() => {
+    try { exportWorker?.terminate(); } catch { /* abaikan */ }
+    exportWorker = null;
+    exportWorkerBusy = false;
+    pendingExportTask = null;
+    task.reject(new Error('Export timeout'));
+    pumpExportWorker();
+  }, EXPORT_WORKER_TIMEOUT_MS);
+  try {
+    getExportWorker().postMessage({ documents: task.documents, context: task.contextForWorker });
+  } catch (err) {
+    exportWorkerBusy = false;
+    pendingExportTask = null;
+    if (exportTaskTimer) { clearTimeout(exportTaskTimer); exportTaskTimer = null; }
+    task.reject(err);
+    pumpExportWorker();
+  }
+}
+
+async function buildExportBufferInWorker(documents: any[]): Promise<Buffer> {
+  const ctx = await resolveExportContext(documents);
+  const contextForWorker = {
+    principals: [...ctx.principals.entries()],
+    brands: [...ctx.brands.entries()],
+    positionById: [...ctx.positionById.entries()],
+    positionByName: [...ctx.positionByName.entries()],
+  };
+  if (process.env.EXPORT_WORKER === 'off') {
+    const workbook = buildExportWorkbookFromData(documents, ctx);
+    return Buffer.from(await workbook.xlsx.writeBuffer());
+  }
+  return new Promise<Buffer>((resolve, reject) => {
+    exportTaskQueue.push({ documents, contextForWorker, resolve, reject });
+    pumpExportWorker();
+  });
 }
 
 // Antrean export besar: satu proses pada satu waktu (CPU-bound), hasil di file

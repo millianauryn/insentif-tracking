@@ -5,7 +5,8 @@ import { Input } from '../components/ui/input';
 import { useToast } from '../components/Toast';
 import { useAuth } from '../context/AuthContext';
 import { toApiPeriod, fromApiPeriod } from '../lib/period';
-import { fmtNum, fmtPct } from '../lib/format';
+import { fmtNum, fmtMoney0, fmtPct } from '../lib/format';
+
 import { docPeriodLabel, docMatchesSpv } from '../lib/docFilters';
 import { docMatchesScope, docMatchesPeriodeRange, docPosition, positionBranchId, sortDocsByHierarchy } from '../lib/docHierarchy';
 import { branchRegionIds } from '../lib/orgTree';
@@ -25,7 +26,8 @@ function isDivisiLabel(label) {
   return String(label || '').toUpperCase().startsWith('DIVISI:');
 }
 function isTotalDivisiLabel(label) {
-  return String(label || '').toUpperCase().startsWith('TOTAL DIVISI');
+  const up = String(label || '').toUpperCase();
+  return up.startsWith('TOTAL DIVISI') || up.startsWith('TOTALDIVISI:');
 }
 // Warna baris pratinjau golongan: putih brand, hijau principal, kuning grand
 // total, biru total divisi, krem divisi.
@@ -40,7 +42,8 @@ function golonganRowTone(row) {
 
 function displayLabel(label) {
   if (isDivisiLabel(label)) return label.slice(7);
-  if (isTotalDivisiLabel(label)) return 'TOTAL DIVISI';
+  if (String(label || '').toUpperCase().startsWith('TOTALDIVISI:')) return `TOTAL DIVISI ${String(label).slice(12)}`;
+  if (isTotalDivisiLabel(label)) return label;
   return label || '';
 }
 function isGugurCriteria(row) {
@@ -53,9 +56,24 @@ function isCallCompliance(row) {
 
 function FullDocPreview({ doc }) {
   const golongan = doc.golongan_rows || [];
-  // Hanya baris berisi data: brand wajib punya nama + target/tercapai;
-  // baris grup (principal/divisi/total) tetap tampil sebagai pemisah.
-  const visibleGolongan = golongan.filter((r) => r.is_group || (String(r.label || '').trim() && (r.target != null || r.achievement != null)));
+  // Hanya baris yang punya angka yang tampil: baris tanpa target maupun
+  // tercapai (termasuk total/principal kosong) disembunyikan. Header divisi
+  // tetap tampil bila seksinya punya baris bernilai.
+  const hasGolonganValue = (r) => r.target != null || r.achievement != null;
+  const visibleGolongan = golongan.filter((r, i) => {
+    if (!String(r.label || '').trim()) return false;
+    if (isDivisiLabel(r.label)) {
+      // Seksi berakhir di baris TOTALDIVISI-nya; sub-header divisi di antaranya
+      // tidak memutus pencarian baris bernilai.
+      for (let j = i + 1; j < golongan.length; j += 1) {
+        const x = golongan[j];
+        if (hasGolonganValue(x)) return true;
+        if (isTotalDivisiLabel(x.label)) break;
+      }
+      return false;
+    }
+    return hasGolonganValue(r);
+  });
   const kriteria = doc.criteria_rows || [];
   const autoSum = kriteria.reduce((s, r) => s + (parseMoney(r.incentive_amount) ?? 0), 0);
   const effectiveInsentif = doc.insentif_total ?? autoSum;
@@ -84,15 +102,17 @@ function FullDocPreview({ doc }) {
       <div className="overflow-x-auto border border-[var(--line)] rounded-lg">
         <table className="w-full table-fixed text-[10.5px] leading-[1.25]">
           <colgroup>
-            <col className="w-[44%]" />
+            <col className="w-[38%]" />
+            <col className="w-[17%]" />
             <col className="w-[18%]" />
-            <col className="w-[20%]" />
-            <col className="w-[18%]" />
+            <col className="w-[12%]" />
+            <col className="w-[15%]" />
           </colgroup>
           <thead>
             <tr className="bg-[#e8eef3] text-left">
               <th className="border border-[var(--line)] px-1 py-0.5 break-words">GOLONGAN</th>
-              <th className="border border-[var(--line)] px-1 py-0.5 text-right break-words">TARGET</th>
+              <th className="border border-[var(--line)] px-1 py-0.5 text-right break-words">TARGET (Rp)</th>
+              <th className="border border-[var(--line)] px-1 py-0.5 text-right break-words">TERCAPAI (Rp)</th>
               <th className="border border-[var(--line)] px-1 py-0.5 text-right break-words">TERCAPAI (%)</th>
               <th className="border border-[var(--line)] px-1 py-0.5 break-words">KET</th>
             </tr>
@@ -106,7 +126,7 @@ function FullDocPreview({ doc }) {
               if (divisiRow) {
                 return (
                   <tr key={r.id} className={`${tone} font-bold`}>
-                    <td colSpan={4} className="border border-[var(--line)] px-1.5 py-1 text-center">{label}</td>
+                    <td colSpan={5} className="border border-[var(--line)] px-1.5 py-1 text-center">{label}</td>
                   </tr>
                 );
               }
@@ -115,7 +135,8 @@ function FullDocPreview({ doc }) {
               return (
                 <tr key={r.id} className={`${tone}${groupRow ? ' font-bold' : ''}`}>
                   <td className="border border-[var(--line)] px-1 py-0.5 break-words">{label}</td>
-                  <td className="border border-[var(--line)] px-1.5 py-1 text-right whitespace-nowrap">{fmtNum(r.target)}</td>
+                  <td className="border border-[var(--line)] px-1.5 py-1 text-right whitespace-nowrap">{fmtMoney0(r.target)}</td>
+                  <td className="border border-[var(--line)] px-1.5 py-1 text-right whitespace-nowrap">{fmtMoney0(r.achievement)}</td>
                   <td className="border border-[var(--line)] px-1.5 py-1 text-right whitespace-nowrap">{Number(r.target) > 0 ? `${pct.toFixed(0)}%` : ''}</td>
                   <td className="border border-[var(--line)] px-1.5 py-1 whitespace-nowrap">{ket}</td>
                 </tr>
@@ -123,7 +144,7 @@ function FullDocPreview({ doc }) {
             })}
             {!visibleGolongan.length && (
               <tr>
-                <td colSpan={4} className="border border-[var(--line)] px-1.5 py-2 text-center text-[var(--ink-3)]">Golongan kosong.</td>
+                <td colSpan={5} className="border border-[var(--line)] px-1.5 py-2 text-center text-[var(--ink-3)]">Golongan kosong.</td>
               </tr>
             )}
           </tbody>
@@ -164,8 +185,8 @@ function FullDocPreview({ doc }) {
               return (
                 <tr key={r.criteria_id || r.id} className="kriteria-row">
                   <td className="border border-[var(--line)] px-1 py-0.5 break-words">- {r.label}</td>
-                  <td className="border border-[var(--line)] px-1 py-0.5 text-right whitespace-nowrap">{fmtNum(r.target_value)}</td>
-                  <td className="border border-[var(--line)] px-1 py-0.5 text-right whitespace-nowrap">{fmtNum(r.achievement_value)}</td>
+                  <td className="border border-[var(--line)] px-1 py-0.5 text-right whitespace-nowrap">{/rp/i.test(r.target_unit || '') ? fmtMoney0(r.target_value) : fmtNum(r.target_value)}</td>
+                  <td className="border border-[var(--line)] px-1 py-0.5 text-right whitespace-nowrap">{/rp/i.test(r.target_unit || '') ? fmtMoney0(r.achievement_value) : fmtNum(r.achievement_value)}</td>
                   {isGugur50 ? (
                     <td className="border border-[var(--line)] px-1 py-0.5" />
                   ) : isCall ? (
@@ -182,7 +203,7 @@ function FullDocPreview({ doc }) {
                       <span className={`result-badge ${status === 'Tercapai' ? 'success' : 'warning'}`}>{target > 0 ? status : ''}</span>
                     </td>
                   )}
-                  <td className="border border-[var(--line)] px-1 py-0.5 text-right whitespace-nowrap">{fmtNum(incentive)}</td>
+                  <td className="border border-[var(--line)] px-1 py-0.5 text-right whitespace-nowrap">{fmtMoney0(incentive)}</td>
                 </tr>
               );
             })}
@@ -194,7 +215,7 @@ function FullDocPreview({ doc }) {
             <tr className="font-semibold bg-slate-50">
               <td className="border border-[var(--line)] px-1 py-0.5">TOTAL INSENTIVE</td>
               <td className="border border-[var(--line)]" colSpan={4} />
-              <td className="border border-[var(--line)] px-1 py-0.5 text-right whitespace-nowrap">{fmtNum(effectiveInsentif)}</td>
+              <td className="border border-[var(--line)] px-1 py-0.5 text-right whitespace-nowrap">{fmtMoney0(effectiveInsentif)}</td>
             </tr>
           </tbody>
         </table>
@@ -600,7 +621,7 @@ function DocumentCard({
           )}
         </span>
         <span className="shrink-0 whitespace-nowrap text-[12px] font-bold tabular-nums text-[var(--primary)]">
-          {doc.insentif_total != null ? `Rp ${fmtNum(doc.insentif_total)}` : '-'}
+          {doc.insentif_total != null ? `Rp ${fmtMoney0(doc.insentif_total)}` : '-'}
         </span>
       </div>
     </div>
@@ -1487,7 +1508,7 @@ export default function Insetif({
                           )}
                         </span>
                         <span className="shrink-0 whitespace-nowrap text-[12px] font-bold tabular-nums text-[var(--primary)]">
-                          {doc.insentif_total != null ? `Rp ${fmtNum(doc.insentif_total)}` : '-'}
+                          {doc.insentif_total != null ? `Rp ${fmtMoney0(doc.insentif_total)}` : '-'}
                         </span>
                       </div>
                     </article>

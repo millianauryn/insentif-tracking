@@ -13,7 +13,7 @@ import SheetPickerModal from './SheetPickerModal';
 import { branchRegionIds } from '../lib/orgTree';
 import { activeSalesOptions } from '../lib/positionFilters';
 import { formatMoney, parseMoney, parseMoneyInput } from '../lib/money';
-import { fmtNum, fmtPct } from '../lib/format';
+import { fmtNum, fmtMoney0, fmtPct } from '../lib/format';
 import { terbilang } from '../lib/terbilang';
 
 const JENIS_OPTIONS = [
@@ -210,7 +210,7 @@ function GolonganRow({ row, index, allRows, onUpdate, onRemove, onJenisChange, c
       <tr {...trProps} className={`font-semibold${rowStateClass}`}>
         <td>{row.type === 'total-divisi' ? divisiSelect(row.divisi || '', (v) => onUpdate(row.id, 'divisi', v)) : <input value={row.label || ''} onChange={(e) => onUpdate(row.id, 'label', e.target.value)} disabled={!canEdit} aria-label={`Nama total baris ${index + 1}`} />}</td>
         <td>{jenisSelect}</td>
-        <td className="text-right whitespace-nowrap">{total.target > 0 ? fmtNum(total.target) : ''}</td>
+        <td className="text-right whitespace-nowrap">{total.target > 0 ? fmtMoney0(total.target) : ''}</td>
         <td><MoneyInput value={row.achievement} onCommit={(v) => onUpdate(row.id, 'achievement', v)} disabled={!canEdit} ariaLabel={`Tercapai nominal total ${index + 1}`} /></td>
         <td className="text-right whitespace-nowrap">{total.target > 0 ? `${tPct.toFixed(2)}%` : ''}</td>
         <td>{total.target > 0 ? <StatusMark ok={tStatus === 'Tercapai'} /> : ''}</td>
@@ -388,13 +388,13 @@ function KriteriaRow({ row, onUpdate, canEdit, incentiveEditable }) {
   return (
     <tr className="kriteria-row">
       <td>{row.label}</td>
-      {isOmzet ? <td className="text-right whitespace-nowrap">{target ? fmtNum(target) : ''}</td> : isCallCompliance ? <td className="text-center text-[var(--ink-3)]">-</td> : isGolProduk ? (
+      {isOmzet ? <td className="text-right whitespace-nowrap">{target ? fmtMoney0(target) : ''}</td> : isCallCompliance ? <td className="text-center text-[var(--ink-3)]">-</td> : isGolProduk ? (
         <td><input type="number" value={row.target_value ?? ''} disabled aria-label="Target golongan produk (jumlah brand)" /></td>
       ) : (
         <td><input type="number" min="0" value={row.target_value ?? ''} onChange={(e) => onUpdate(row.criteria_id, 'target_value', e.target.value)} disabled={!canEdit} aria-label={`Target ${row.label || 'kriteria'}`} /></td>
       )}
       {isOmzet ? (
-        <td className="text-right whitespace-nowrap">{achievement ? fmtNum(achievement) : ''}</td>
+        <td className="text-right whitespace-nowrap">{achievement ? fmtMoney0(achievement) : ''}</td>
       ) : isCallCompliance ? (
         <td className="text-center text-[var(--ink-3)]">-</td>
       ) : isGolProduk || isGugur50 ? (
@@ -543,12 +543,15 @@ export default function Documents({
     });
   };
   const isSalesSheet = (s) => s.type === 'sales' && !s.hidden && !s.error;
-  // Kelompok sheet terpilih dengan salesman+periode sama (mis. dua versi / tiga divisi).
+  // Sheet yang bisa diimport batch dari halaman Sales: sales dan SPV.
+  const isImportableSheet = (s) => (s.type === 'sales' || s.type === 'spv') && !s.hidden && !s.error;
+  // Kelompok sheet terpilih dengan orang+periode sama (mis. dua versi / tiga divisi).
   const duplicateGroups = useMemo(() => {
     const groups = new Map();
     for (const s of parsedSheets) {
-      if (!isSalesSheet(s) || !selectedSheets.has(s.sheet)) continue;
-      const key = `${s.salesman || ''}|${s.period || ''}`;
+      if (!isImportableSheet(s) || !selectedSheets.has(s.sheet)) continue;
+      const person = s.type === 'spv' ? `SPV:${s.spv_name || ''}` : (s.salesman || '');
+      const key = `${person}|${s.period || ''}`;
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(s);
     }
@@ -604,18 +607,22 @@ export default function Documents({
       const sheets = res.sheets || [];
       // Satu sheet sales: langsung isi form, tanpa popup (data penuh diambil
       // karena parse-excel kini hanya mengirim metadata ringan).
-      if (sheets.length === 1) {
-        if (isSalesSheet(sheets[0]) && onImportExcel) {
-          const { sheet } = await parseSheetExcel(file, sheets[0].sheet);
-          onImportExcel(sheet);
-        } else setImportError('File tidak berisi sheet sales yang bisa dimuat.');
+      if (sheets.length === 1 && isSalesSheet(sheets[0]) && onImportExcel) {
+        // Satu sheet sales: langsung isi form, tanpa popup.
+        const { sheet } = await parseSheetExcel(file, sheets[0].sheet);
+        onImportExcel(sheet);
         return;
       }
+      if (sheets.length === 1 && !isImportableSheet(sheets[0])) {
+        setImportError('File tidak berisi sheet sales/SPV yang bisa diinput.');
+        return;
+      }
+      // Multi-sheet (atau satu sheet SPV): popup pemilih; sales+SPV tercentang.
       setPendingFile(file);
       setParsedSheets(sheets);
-      setSelectedSheets(new Set(sheets.filter(isSalesSheet).map((s) => s.sheet)));
-      const firstSales = sheets.find(isSalesSheet);
-      setPreviewSheet(firstSales ? firstSales.sheet : (sheets[0]?.sheet || ''));
+      setSelectedSheets(new Set(sheets.filter(isImportableSheet).map((s) => s.sheet)));
+      const firstImportable = sheets.find(isImportableSheet);
+      setPreviewSheet(firstImportable ? firstImportable.sheet : (sheets[0]?.sheet || ''));
       setPickerOpen(true);
     } catch (err) {
       setImportError(errMsg(err));
@@ -788,7 +795,7 @@ export default function Documents({
   const kwEffectiveAmount = kwitansi?.nominal?.trim()
     ? kwitansi.nominal
     : effectiveInsentif
-      ? Number(effectiveInsentif).toLocaleString('en-US')
+      ? fmtMoney0(effectiveInsentif)
       : '';
   const kwSignatureName = selectedPosition?.name || sales.name || '–';
   const kwSignatureRole = selectedPosition?.position_type === 'SALES'
@@ -902,6 +909,7 @@ export default function Documents({
           open={pickerOpen && parsedSheets.length > 0}
           parsedSheets={parsedSheets}
           isSalesSheet={isSalesSheet}
+          isImportableSheet={isImportableSheet}
           selectedSheets={selectedSheets}
           toggleSheet={toggleSheet}
           onImportExcel={onImportExcel}

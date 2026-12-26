@@ -1,5 +1,5 @@
 import { Button } from '../components/ui/button';
-import { fmtNum } from '../lib/format';
+import { fmtMoney0 } from '../lib/format';
 
 // Huruf kolom Excel dari indeks (1->A, 27->AA).
 const colLetter = (n) => {
@@ -21,7 +21,7 @@ const previewCellText = (cell) => {
 // Popup pemilih sheet Excel: daftar sheet | preview grid | hasil import (50/25/25).
 export default function SheetPickerModal({
   open,
-  parsedSheets, isSalesSheet, selectedSheets, toggleSheet, onImportExcel, handleLoadSheet,
+  parsedSheets, isSalesSheet, isImportableSheet, selectedSheets, toggleSheet, onImportExcel, handleLoadSheet,
   previewSheet, setPreviewSheet, previewCache, previewLoading, previewError,
   showPreview, setShowPreview, closePicker, duplicateGroups,
   leftPct, midPct, startResize, splitterKey, resetSplitter, pickerBodyRef,
@@ -44,7 +44,11 @@ export default function SheetPickerModal({
               <div className="flex flex-wrap items-center gap-2 border-b border-[var(--line)] p-4">
                 <h2 className="text-[16px] font-semibold text-[var(--ink)]">Pilih Sheet Excel</h2>
                 <p className="text-[11.5px] text-[var(--ink-2)]">
-                  <strong>{parsedSheets.filter(isSalesSheet).length} sheet sales</strong> terdeteksi dari {parsedSheets.length} sheet.
+                  <strong>{parsedSheets.filter(isSalesSheet).length} sheet sales</strong>
+                  {parsedSheets.filter((s) => s.type === 'spv').length > 0 && (
+                    <> · <strong>{parsedSheets.filter((s) => s.type === 'spv').length} sheet SPV</strong></>
+                  )}
+                  {' '}terdeteksi dari {parsedSheets.length} sheet.
                 </p>
                 <div className="ml-auto flex items-center gap-2">
                   <button
@@ -63,7 +67,7 @@ export default function SheetPickerModal({
                   <strong>Nama sales sama muncul lebih dari satu kali.</strong>{' '}
                   {duplicateGroups.map((g) => (
                     <span key={g[0].salesman + g[0].period} className="mr-3 whitespace-nowrap">
-                      {g.map((s) => `${s.sheet} (Rp ${fmtNum(s.insentif_total)}, ${s.golongan_count ?? '?'} baris)`).join(' vs ')}
+                      {g.map((s) => `${s.sheet} (Rp ${fmtMoney0(s.insentif_total)}, ${s.golongan_count ?? '?'} baris)`).join(' vs ')}
                     </span>
                   ))}{' '}
                   Import hanya satu sheet per sales; sisanya dilewati. Hilangkan centang sheet yang tidak dipakai, atau pilih pemenangnya lewat Timpa setelah import pertama.
@@ -98,7 +102,7 @@ export default function SheetPickerModal({
                             <input
                               type="checkbox"
                               checked={selectedSheets.has(s.sheet)}
-                              disabled={!isSalesSheet(s)}
+                              disabled={!isImportableSheet(s)}
                               onChange={(e) => toggleSheet(s.sheet, e.target.checked)}
                               style={{ width: 14, height: 14, minHeight: 0, padding: 0 }}
                               aria-label={`Pilih sheet ${s.sheet}`}
@@ -106,9 +110,9 @@ export default function SheetPickerModal({
                             />
                           </td>
                           <td className="cell-main">{s.sheet}</td>
-                          <td>{s.salesman || '-'}</td>
+                          <td>{s.type === 'spv' ? (s.spv_name || '-') : (s.salesman || '-')}</td>
                           <td>{s.period || '-'}</td>
-                          <td className="num right">{s.insentif_total != null ? fmtNum(s.insentif_total) : '-'}</td>
+                          <td className="num right">{s.insentif_total != null ? fmtMoney0(s.insentif_total) : '-'}</td>
                           <td className="text-[11px] text-[var(--ink-2)]">
                             {s.hidden ? 'Hidden' : s.error ? 'Error' : s.type}
                           </td>
@@ -232,7 +236,7 @@ export default function SheetPickerModal({
                         {r.action === 'skipped' && (
                           <div className="mt-0.5 flex items-center gap-2">
                             <span className="tnum whitespace-nowrap text-[var(--ink-2)]">
-                              Baru Rp {fmtNum(r.incoming)} · Lama Rp {fmtNum(r.existing?.insentif_total)}
+                              Baru Rp {fmtMoney0(r.incoming)} · Lama Rp {fmtMoney0(r.existing?.insentif_total)}
                             </span>
                             <label className="ml-auto inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap">
                               <input

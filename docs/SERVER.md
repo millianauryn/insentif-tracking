@@ -93,7 +93,7 @@ Parser membaca **warna fill sel** untuk mengenali jenis baris dan membaca header
 | `rowKindFromStyle(label, fill)` | Klasifikasi baris dari warna: hijau=principal, biru=total-divisi, kuning=total, krem=divisi, putih=brand |
 | `parseIncentiveSheet(ws)` | Parse satu worksheet → header + `golongan_rows` + `criteria_rows` + `insentif_total` |
 | `parseIncentiveWorkbook(wb)` | Parse workbook: sheet relevan pertama (jalur lama) |
-| `classifyWorksheet(ws)` | Klasifikasi satu sheet: type `sales`/`spv`/`rekap`, flag `hidden`, plus hasil parse |
+| `classifyWorksheet(ws)` | Klasifikasi satu sheet: type `sales`/`spv`/`rekap` (SPV dari header `JABATAN: SUPERVISOR` + `NAMA PEJABAT`, nama di `spv_name`), flag `hidden`, plus hasil parse |
 | `parseIncentiveWorkbookAll(wb)` | Klasifikasi semua sheet dalam workbook |
 | `parseWorkbookSheet(wb, name)` | Parse penuh satu sheet berdasarkan nama (`null` bila tidak ada) |
 | `periodToApi(label)` | `"September 2026"` → `"2026-09"` |
@@ -119,7 +119,12 @@ Parser membaca **warna fill sel** untuk mengenali jenis baris dan membaca header
 |---|---|
 | `periodLabel(api)` | `"2026-09"` → label bulan Indonesia |
 | `employeeCode(doc)` | Kode karyawan dari dokumen/jabatan untuk header ekspor |
-| `buildExportWorkbook(documents)` | Bangun workbook Excel hasil ekspor (satu sheet per dokumen, berformat laporan) |
+| `resolveExportContext(documents)` | Ambil peta referensi (principal/brand/jabatan) dari DB untuk worker |
+| `buildExportWorkbookFromData(documents, ctx)` | Bangun workbook murni dari data+konteks (aman di worker thread) |
+| `buildExportWorkbook(documents)` | Kombinasi keduanya (jalur langsung) |
+
+### `excel-export-worker.ts`
+Worker thread pembangun workbook: menerima `{documents, context}`, membalas ArrayBuffer `.xlsx`. Dipakai rute export lewat antrean satu proses di `routes/export.ts` (`EXPORT_WORKER=off` untuk jalur in-process); timeout 120 detik, worker dibuat ulang otomatis bila error/timeout.
 
 ## Domain SPV
 
@@ -145,7 +150,8 @@ Parser membaca **warna fill sel** untuk mengenali jenis baris dan membaca header
 | `POST /parse-excel` | sales/spv/bm | **Ringan**: metadata semua sheet saja (nama, type, salesman, periode, total, jumlah baris) |
 | `POST /parse-sheet` | sales/spv/bm | Parse penuh satu sheet berdasarkan nama (untuk tombol Muat) |
 | `POST /preview-excel` | sales/spv/bm | Grid preview satu sheet (isi endpoint `previewSheetGrid`) |
-| `POST /import-excel` | `documents_sales` | Import batch per sheet (transaksi per sheet): buat / timpa / lewati konflik / gagal dilaporkan per sheet; duplikat dalam satu batch selalu dilewati; timpa menyimpan snapshot audit lama |
+| `POST /import-excel` | `documents_sales` (+ `documents_spv` untuk sheet SPV) | Import batch per sheet sales **dan SPV** (transaksi per sheet): buat / timpa / lewati konflik / gagal dilaporkan per sheet; duplikat dalam satu batch selalu dilewati; timpa menyimpan snapshot audit lama. Sheet SPV diresolve ke jabatan SPV aktif dari `spv_name` (gagal per sheet bila tidak ada di master), disimpan sebagai dokumen SPV `Final` dengan baris file apa adanya (angka SPV di file sudah hasil penjumlahan sales di bawahnya), format SPV bila ada |
+| `GET /criteria-summary?ids=1,2,…` | baca dokumen | Ringkasan `criteria_rows` banyak dokumen dalam satu query (maks 500 id; officer hanya miliknya) — pengganti N request detail untuk Dashboard & Grafik |
 | `GET /:id/history` | baca dokumen | Riwayat audit dokumen (+ fallback pemilik untuk dokumen lama) |
 | `GET /:id` | baca dokumen | Detail dokumen + golongan + kriteria + nama principal |
 | `PATCH /:id` | tulis | Ubah dokumen (audit snapshot sebelum/sesudah) |
@@ -161,7 +167,7 @@ Fungsi pendukung: `getDocument(id)` (detail lengkap), `getReadableDocument`, `fi
 | `GET /export-excel/jobs/:id` | Status job (`queued`/`running`/`done`/`failed`); officer hanya job miliknya |
 | `GET /export-excel/jobs/:id/download` | Unduh hasil job yang selesai (file dihapus setelah diunduh; TTL bersih-bersih 30 menit) |
 
-Antrean berjalan satu proses dalam satu waktu (CPU-bound); kegagalan satu job tidak menghentikan antrean.
+Antrean berjalan satu proses dalam satu waktu (CPU-bound); kegagalan satu job tidak menghentikan antrean. Pembuatan workbook sendiri berjalan di worker thread (`excel-export-worker.ts`) lewat antrean terpisah, sehingga event loop API tidak terblokir selama export berlangsung.
 
 ### `routes/criteria.ts`
 | Endpoint | Keterangan |
@@ -203,6 +209,7 @@ Batas unggah 10MB juga berlaku di sini.
 | `verify-import.ts` | Bandingkan DB vs file Excel per baris/kolom (header, golongan, kriteria) — bukti ketepatan import |
 | `bench.ts` | Benchmark parse, latency endpoint (avg/p50/p95), throughput paralel, query DB + EXPLAIN, export |
 | `bench-streaming.ts` | Prototipe terukur ExcelJS streaming vs DOM load (keputusan: tetap DOM) |
+| `load-test.ts` | Load test bertahap user virtual (campuran endpoint nyata + fase export): `--stages=10,25,50 --seconds=15` |
 | `archive-audit.ts` | Pindah audit >N hari ke `audit_logs_archive` (dry-run default, `--apply`, `--days=`) + buat index riwayat |
 
 Script root: `scripts/backup.ps1` (dump + uji restore + retensi), `scripts/register-backup-task.ps1` (task harian Windows).

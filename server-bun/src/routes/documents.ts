@@ -48,6 +48,35 @@ export function documentsRoutes() {
       `);
       return { documents, total };
     })
+    // Ringkasan kriteria banyak dokumen dalam satu query (matriks Dashboard & grafik):
+    // pengganti N request detail per dokumen yang berat (masing-masing berisi golongan).
+    .get('/criteria-summary', async ({ authUser, query }) => {
+      const user = requireUser(authUser);
+      await requirePage(user, 'dashboard', 'insetif', 'documents_sales', 'documents_spv', 'documents_bm');
+      const ids = [...new Set(String(query.ids || '').split(',').map((s) => Number(s)).filter(Number.isInteger))].slice(0, 500);
+      if (!ids.length) return { summaries: [] };
+      const wide = ['superadmin', 'observer'].includes(user.role);
+      const idList = sql.join(ids.map((id) => sql`${id}`), sql`, `);
+      const scope = wide ? sql`` : sql`AND d.owner_id = ${user.id}`;
+      const rowsFound = await rows(sql`
+        SELECT c.document_id, c.criteria_id, c.label, c.target_value, c.achievement_value, c.percentage, c.percentage_value, c.incentive_amount, c.sort_order
+        FROM document_criteria_rows c
+        JOIN incentive_documents d ON d.id = c.document_id
+        WHERE c.document_id IN (${idList}) ${scope}
+        ORDER BY c.document_id, c.sort_order, c.id
+      `);
+      const byDoc = new Map<number, any[]>();
+      for (const r of rowsFound) {
+        const docId = Number(r.document_id);
+        if (!byDoc.has(docId)) byDoc.set(docId, []);
+        byDoc.get(docId)!.push({
+          criteria_id: r.criteria_id, label: r.label, target_value: r.target_value,
+          achievement_value: r.achievement_value, percentage: r.percentage,
+          percentage_value: r.percentage_value, incentive_amount: r.incentive_amount, sort_order: r.sort_order,
+        });
+      }
+      return { summaries: ids.filter((id) => byDoc.has(id)).map((id) => ({ id, criteria_rows: byDoc.get(id) })) };
+    })
     .post('/', async ({ authUser, body, set }) => {
       const user = requireUser(authUser);
       if (!['officer', 'superadmin'].includes(user.role)) {
@@ -210,7 +239,7 @@ export function documentsRoutes() {
       // Sheet yang boleh menimpa dokumen lama; di luar ini konflik dilewati.
       const overwrite = new Set(decodeSheets(input.overwrite_b64) || []);
       const targets = parseIncentiveWorkbookAll(workbook)
-        .filter((s) => s.type === 'sales' && !s.hidden && !s.error && (!requested || requested.has(s.sheet)));
+        .filter((s) => (s.type === 'sales' || s.type === 'spv') && !s.hidden && !s.error && (!requested || requested.has(s.sheet)));
 
       const principalByName = new Map((await rows(sql`SELECT id, name FROM principals`)).map((p: any) => [String(p.name).trim().toLowerCase(), p]));
       // Divisi perusahaan dari prefix salesman (PBJ/LIJ/PIJ) -> id master divisi.
@@ -218,6 +247,10 @@ export function documentsRoutes() {
       const brandByName = new Map((await rows(sql`SELECT id, principal_id, name FROM brands`)).map((b: any) => [String(b.name).trim().toLowerCase(), b]));
       const criteriaDefs = await rows(sql`SELECT id, label, target_unit, formula, sort_order FROM criteria_definitions WHERE active = 1 ORDER BY sort_order, id`);
       const criteriaIdByLabel = new Map(criteriaDefs.map((c: any) => [String(c.label).trim().toUpperCase().replace(/\bFAKTUR\b/g, 'FAKTOR'), Number(c.id)]));
+      // Sheet SPV -> jabatan SPV aktif berdasarkan NAMA PEJABAT; format SPV khusus.
+      const spvPositionByName = new Map((await rows(sql`SELECT id, name FROM positions WHERE position_type = 'SPV' AND active = 1`)).map((p: any) => [String(p.name).trim().toUpperCase(), p]));
+      const spvFormat = await row(sql`SELECT id FROM document_formats WHERE active = 1 AND UPPER(name) = 'SPV' LIMIT 1`);
+      const spvFormatId = spvFormat ? Number(spvFormat.id) : formatId;
 
       const report: Array<{
         sheet: string;
@@ -236,14 +269,36 @@ export function documentsRoutes() {
       for (const sheet of targets) {
         const period = periodToApi(sheet.period);
         if (!period) { report.push({ sheet: sheet.sheet, action: 'failed', error: 'Periode tidak dikenali' }); continue; }
-        const batchKey = `${sheet.salesman || ''}|${period}`;
-        const firstSheet = createdInBatch.get(batchKey);
-        if (firstSheet) {
-          const dupDoc = await row(sql`
+        const isSpvSheet = sheet.type === 'spv';
+        let spvPosition: any = null;
+        if (isSpvSheet) {
+          try {
+            await requirePage(user, 'documents_spv');
+          } catch {
+            report.push({ sheet: sheet.sheet, action: 'failed', error: 'Tidak ada akses halaman SPV' });
+            continue;
+          }
+          spvPosition = spvPositionByName.get(String(sheet.spv_name || '').trim().toUpperCase()) || null;
+          if (!spvPosition) {
+            report.push({ sheet: sheet.sheet, action: 'failed', error: `Jabatan SPV "${sheet.spv_name || '-'}" tidak ditemukan di master jabatan` });
+            continue;
+          }
+        }
+        const batchKey = isSpvSheet ? `spv:${spvPosition.id}|${period}` : `${sheet.salesman || ''}|${period}`;
+        const findExisting = () => isSpvSheet
+          ? row(sql`
+            SELECT id, insentif_total, status FROM incentive_documents
+            WHERE doc_kind = 'spv' AND position_id = ${Number(spvPosition.id)} AND period = ${period} AND ifnull(period_end, period) = ${period}
+            LIMIT 1
+          `)
+          : row(sql`
             SELECT id, insentif_total, status FROM incentive_documents
             WHERE doc_kind = 'sales' AND salesman = ${sheet.salesman || ''} AND period = ${period}
             LIMIT 1
           `);
+        const firstSheet = createdInBatch.get(batchKey);
+        if (firstSheet) {
+          const dupDoc: any = await findExisting();
           report.push({
             sheet: sheet.sheet,
             action: 'skipped',
@@ -254,13 +309,9 @@ export function documentsRoutes() {
           });
           continue;
         }
-        // Konflik: dokumen sales+periode sudah ada. Dibandingkan dulu di client,
+        // Konflik: dokumen orang+periode sudah ada. Dibandingkan dulu di client,
         // lalu user memilih lewati (default) atau timpa.
-        const existing = await row(sql`
-          SELECT id, insentif_total, status FROM incentive_documents
-          WHERE doc_kind = 'sales' AND salesman = ${sheet.salesman || ''} AND period = ${period}
-          LIMIT 1
-        `);
+        const existing: any = await findExisting();
         if (existing && !overwrite.has(sheet.sheet)) {
           report.push({
             sheet: sheet.sheet,
@@ -271,9 +322,13 @@ export function documentsRoutes() {
           });
           continue;
         }
-        const divInfo = divisionFromSalesman(sheet.salesman);
+        // SPV: divisi dari token PBJ/LIJ/PIJ di nama sheet; sales: prefix nama salesman.
+        const spvToken = isSpvSheet ? ['PBJ', 'LIJ', 'PIJ'].find((c) => new RegExp(`\\b${c}\\b`).test(`${sheet.sheet} ${sheet.spv_name}`)) : null;
+        const divInfo = isSpvSheet ? (spvToken ? divisionFromSalesman(`${spvToken}-X`) : null) : divisionFromSalesman(sheet.salesman);
         const divisionId = divInfo ? (divisionIdByName.get(divInfo.name.toLowerCase()) ?? null) : null;
         const divisiText = divInfo ? divInfo.name : null;
+        const sheetFormatId = isSpvSheet ? spvFormatId : formatId;
+        const sheetSalesmanName = isSpvSheet ? spvPosition.name : (sheet.salesman || null);
         try {
           const savedId = await db.transaction(async (tx) => {
             let documentId: number;
@@ -286,8 +341,9 @@ export function documentsRoutes() {
               oldSnapshot = { document: oldDoc, golongan_rows: oldGolongan, criteria_rows: oldCriteria };
               await execX(tx, sql`
                 UPDATE incentive_documents
-                SET format_id = ${formatId}, division_id = ${divisionId}, salesman = ${sheet.salesman || null}, product = ${sheet.product || null},
-                    period = ${period}, wilayah = ${sheet.wilayah || null},
+                SET format_id = ${sheetFormatId}, division_id = ${divisionId}, salesman = ${sheetSalesmanName}, product = ${sheet.product || null},
+                    period = ${period}, period_end = ${isSpvSheet ? period : null}, doc_kind = ${isSpvSheet ? 'spv' : 'sales'},
+                    position_id = ${isSpvSheet ? Number(spvPosition.id) : null}, status = 'Final', wilayah = ${sheet.wilayah || null},
                     insentif_total = ${sheet.insentif_total == null ? null : sheet.insentif_total}, divisi = ${divisiText}, updated_at = NOW()
                 WHERE id = ${documentId}
               `);
@@ -296,7 +352,7 @@ export function documentsRoutes() {
             } else {
               const info = await execX(tx, sql`
                 INSERT INTO incentive_documents (owner_id, format_id, division_id, salesman, salesman_position_id, product, period, period_end, doc_kind, position_id, status, wilayah, insentif_total, kwitansi, divisi)
-                VALUES (${user.id}, ${formatId}, ${divisionId}, ${sheet.salesman || null}, NULL, ${sheet.product || null}, ${period}, NULL, 'sales', NULL, 'Final', ${sheet.wilayah || null}, ${sheet.insentif_total == null ? null : sheet.insentif_total}, NULL, ${divisiText})
+                VALUES (${user.id}, ${sheetFormatId}, ${divisionId}, ${sheetSalesmanName}, NULL, ${sheet.product || null}, ${period}, ${isSpvSheet ? period : null}, ${isSpvSheet ? 'spv' : 'sales'}, ${isSpvSheet ? Number(spvPosition.id) : null}, 'Final', ${sheet.wilayah || null}, ${sheet.insentif_total == null ? null : sheet.insentif_total}, NULL, ${divisiText})
               `);
               documentId = Number(info.insertId);
             }

@@ -80,7 +80,7 @@ Infrastruktur internal: `buildUrl`, `getCookie`, `raw()` (fetch + CSRF + timeout
 | Dasar | `api` (get/post relatif untuk AuthContext), `apiRequest(path, opts)`, `errMsg(error)` (pesan ramah pengguna, khusus 429/401/jaringan) |
 | Unduhan | `downloadExcel(ids)` — sinkron untuk ≤20 dokumen; untuk >20 memakai antrean server (polling status job lalu unduh), `downloadMasterTemplate()` |
 | Auth | `changePassword(current, new)`, `adminChangePassword(userId, new)` |
-| Dokumen | `createDocument`, `updateDocument`, `finalizeDocument`, `deleteDocument`, `getDocument`, `getDocumentHistory`, `listDocuments({limit})` (default 500), `listDocumentFormats`, `previewSpvRows` |
+| Dokumen | `createDocument`, `updateDocument`, `finalizeDocument`, `deleteDocument`, `getDocument`, `getDocumentHistory`, `listDocuments({limit})` (default 500), `getCriteriaSummary(ids)` (satu request ringkasan kriteria banyak dokumen, chunk 200), `listDocumentFormats`, `previewSpvRows` |
 | Excel insentif | `parseIncentiveExcel(file)` (metadata ringan semua sheet), `parseSheetExcel(file, sheet)` (parse penuh satu sheet), `previewIncentiveSheet(file, sheet)` (grid asli untuk preview), `importIncentiveExcel(file, sheets, formatId, overwrite)` (nama sheet sebagai base64 JSON agar aman lewat multipart) |
 | Log & akses | `getLogs(params)`, `getPageAccess()`, `setPageAccess(role, pageKey, allowed)` |
 | User | `listUsers`, `createUser`, `updateUser`, `deleteUser` |
@@ -95,7 +95,7 @@ Form masuk (username/password) dengan pesan error; sukses → redirect halaman p
 
 ### `pages/Dashboard.jsx` — `/dashboard`
 Ringkasan operasional:
-- Matriks capaian sales × bulan (ikon ✓/✗ per bulan, klik → drill ke Analisa Dokumen dengan query periode/cabang/sales).
+- Matriks capaian sales × bulan (ikon ✓/✗ per bulan, klik → drill ke Analisa Dokumen dengan query periode/cabang/sales). Baris per orang **default tertutup**: tabel kriteria orang hanya dirender dan rincian kriterianya hanya diambil (ringkasan) saat baris dibuka. Orang yang dibuka dipertahankan antar-halaman (`sessionStorage`); tombol melayang kanan bawah **Tutup Semua** meresetnya.
 - Total omzet & insentif, perbandingan periode, chart ringkas.
 - Tag divisi berwarna (`div-tag`) membedakan jabatan (pill) dan divisi (stempel kotak).
 
@@ -113,7 +113,7 @@ Di dalamnya juga: `MoneyInput` (input uang berformat ribuan saat pasif, mentah s
 
 Upload Excel di halaman ini:
 - File 1 sheet sales → langsung `parseSheetExcel` lalu isi form (tanpa popup, tanpa simpan otomatis).
-- File banyak sheet → popup `SheetPickerModal`; per sheet bisa **Muat** (isi form) atau dicentang untuk **Import N terpilih**.
+- File banyak sheet (atau satu sheet SPV) → popup `SheetPickerModal`; sheet sales bisa **Muat** (isi form) atau dicentang untuk **Import N terpilih**. Sheet SPV ikut tercentang dan diimport dari halaman yang sama sebagai dokumen SPV (tanpa membuka halaman SPV), hanya tanpa tombol Muat.
 - Laporan import per sheet (`created/overwritten/skipped/failed`) tampil di kolom Hasil import; konflik bisa ditimpa per sheet atau **Timpa Semua**.
 
 ### `pages/SheetPickerModal.jsx` — popup pemilih sheet
@@ -179,10 +179,10 @@ Layar "tidak ada halaman yang bisa diakses" dengan tombol keluar — tujuan redi
 `currentPeriodLabel` (label bulan berjalan), `monthNames`, `PERIOD_OPTIONS` (bulan lalu/sekarang/depan), `isValidApiPeriod`/`isValidPeriodLabel` (validator format), `toApiPeriod`/`fromApiPeriod` (konversi label ⇄ `YYYY-MM`), `periodRangeLabel`, `apiMonthsInRange` (daftar bulan dalam rentang).
 
 ### `lib/money.js` — uang
-`parseMoney` (tegas, format kanonik), `parseMoneyInput` (toleran: pemisah ribuan titik/koma, desimal), `formatMoney` (tampilan ribuan Indonesia).
+`parseMoney` (tegas, format kanonik), `parseMoneyInput` (toleran: pemisah ribuan titik/koma, desimal), `formatMoney` (tampilan ribuan Indonesia rupiah penuh tanpa desimal).
 
 ### `lib/format.js`
-`fmtNum` (angka berformat id-ID), `fmtPct` (persen 2 desimal).
+`fmtNum` (angka berformat id-ID, desimal dipertahankan untuk hitungan), `fmtMoney0` (rupiah penuh gaya Excel `#,##0`: ribuan titik tanpa desimal — dipakai semua tampilan Rp), `fmtPct` (persen 2 desimal).
 
 ### `lib/terbilang.js`
 `terbilang(n)` — ejaan bilangan Rupiah untuk kwitansi.
