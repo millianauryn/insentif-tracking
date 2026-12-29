@@ -94,6 +94,9 @@
 .form-grid input, .form-grid select { min-height: 32px; padding: 0 9px; border: 1px solid var(--line); border-radius: 6px; background: #fff; font-size: 12.5px; }
 .form-grid .button { align-self: start; justify-self: start; min-height: 32px; padding: 0 14px; font-size: 12.5px; }
 .form-grid .col-span-2, .form-grid .col-span-3 { grid-column: 1 / -1; }
+/* input{width:100%} di atas menang dari utilitas Tailwind (unlayered vs layer),
+   jadi checkbox sr-only melebar selebar form dan membuat modal scrollWidth bocor. */
+input.sr-only { width: 1px; height: 1px; }
 /* Bulan + Produk: box produk memanjang sampai sejajar ujung box Salesman. */
 .doc-period-product { grid-column: 1 / -1; display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 16px; align-items: start; min-width: 0; }
 /* SPV: dua pemilih bulan dengan lebar yang sama. */

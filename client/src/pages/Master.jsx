@@ -923,17 +923,14 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
   const renderPositionsSection = () => (
     <>
       <section className="content-card info-card">
-        <div className="section-heading heading-with-action">
-          <div>
-            <h2>Jabatan User</h2>
-            <p>Tree jabatan per cabang: BM → SPV → SALES. Nama dengan (BM) = jabatan BM. Singkatan cabang dari huruf depan nama.</p>
-          </div>
-          {!posForm && (
+        {/* Judul tab sudah ada di header halaman; di sini hanya aksi supaya tidak dobel. */}
+        {!posForm && (
+          <div className="mb-5 flex flex-wrap items-center justify-end gap-2">
             <Button className="button primary" onClick={() => openPosForm()}>
               <Icon size={15}><path d="M12 5v14M5 12h14"/></Icon> Tambah Jabatan
             </Button>
-          )}
-        </div>
+          </div>
+        )}
 
         {!posForm && (
           <div className="pos-branches">
@@ -1166,7 +1163,7 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
         <div className="section-heading heading-with-action">
           <div>
             <h2>{config ? config.title : tab === 'users' ? 'Akun' : tab === 'positions' ? 'Jabatan User' : tab === 'access' ? 'Akses Halaman' : 'Kriteria Dokumen'}</h2>
-            <p>{config ? config.desc : tab === 'users' ? 'Buat akun officer atau observer dengan akses cabang.' : tab === 'positions' ? 'Kelola jabatan BM, SPV, dan SALES.' : tab === 'access' ? 'Atur halaman yang boleh dibuka tiap role. Data Master tetap khusus superadmin.' : 'Label tersimpan sebagai snapshot saat Draft dibuat.'}</p>
+            <p>{config ? config.desc : tab === 'users' ? 'Buat akun officer atau observer dengan akses cabang, kelola status aktif dan nonaktifnya.' : tab === 'positions' ? 'Kelola jabatan BM, SPV, dan SALES dalam tree per cabang. Nama dengan (BM) berarti jabatan BM, dan singkatan cabang diambil dari huruf depan nama.' : tab === 'access' ? 'Atur halaman yang boleh dibuka tiap role. Data Master tetap khusus superadmin.' : 'Centang kriteria per jenis jabatan lalu tekan Terapkan. Label tersimpan sebagai snapshot saat Draft dibuat.'}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Button variant="outline" size="sm" onClick={handleDownloadTemplate}>Unduh Template</Button>

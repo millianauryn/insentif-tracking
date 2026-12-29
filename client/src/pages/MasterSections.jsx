@@ -103,13 +103,7 @@ export function CriteriaSection({ criteria, saveCriteria, trash = [], onRestore,
 
   return (
     <section className="content-card info-card">
-      <div className="section-heading">
-        <div>
-          <h2>Kriteria Dokumen</h2>
-          <p>Pilih jenis jabatan, centang kriteria yang berlaku, lalu tekan Terapkan. Semua jabatan sejenis ikut berganti. Label tersimpan sebagai snapshot saat Draft dibuat.</p>
-        </div>
-      </div>
-
+      {/* Judul dan panduan tab sudah ada di header halaman. */}
       <div className="max-w-md">
         <label className="text-[13px] font-semibold" htmlFor="criteria-position-type">Jenis Jabatan</label>
         <select

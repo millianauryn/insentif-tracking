@@ -47,11 +47,15 @@ export default function PickerChips({
 
   const header = (
     <div className="flex items-center justify-between gap-2 mb-1.5">
+      {/* Isi dibungkus satu span: label di dalam .form-grid jadi flex column,
+          tanpa ini hint dan hitungan turun jadi baris terpisah. */}
       <label className="text-[11.5px] font-semibold">
-        {label}{required ? ' *' : ''}{hint ? <span className="text-ink-400 font-normal"> {hint}</span> : null}{' '}
-        <span className="text-ink-500 font-normal">({selected.length} terpilih)</span>
+        <span>
+          {label}{required ? ' *' : ''}{hint ? <span className="text-ink-400 font-normal"> {hint}</span> : null}{' '}
+          <span className="text-ink-500 font-normal">({selected.length} terpilih)</span>
+        </span>
       </label>
-      <div className="flex gap-1">
+      <div className="flex gap-1 shrink-0">
         <button type="button" className="button secondary text-[10.5px] px-1.5 py-0.5" onClick={toggleAll} disabled={!canEdit}>
           {allSelected ? 'Lepas Semua' : 'Semua'}
         </button>
