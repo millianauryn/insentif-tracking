@@ -122,7 +122,7 @@ Tiga kolom sejajar (default 50/25/25) dengan dua gagang geser (pointer + keyboar
 2. **Preview** — grid asli A–F dengan warna fill, uang ribuan bulat dan persen bulat; baris tanpa angka tersembunyi, 2 baris kosong bernomor sebelum KRITERIA.
 3. **Hasil import** — ringkasan dibuat/ditimpa/dilewati/gagal, perbandingan Baru vs Lama, catatan duplikat, checkbox Timpa per sheet, tombol **Timpa Semua**.
 
-Banner muncul bila salesman+periode sama terdeteksi lebih dari sekali di antara sheet terpilih.
+Banner muncul bila salesman+periode sama terdeteksi lebih dari sekali di antara sheet terpilih. Dialog menjebak fokus keyboard (Tab berputar di dalam, fokus awal ke elemen pertama, kembali ke pemicu saat tutup).
 
 ### `pages/SpvDocument.jsx` — `/documents/spv`
 Editor dokumen SPV: pilih jabatan SPV + rentang periode → preview agregasi dari dokumen anak Final (`previewSpvRows`), ubah kriteria, simpan Draft, finalisasi (snapshot baris), hapus. `toGolonganRows()` memetakan baris agregasi server ke baris tabel.
@@ -152,6 +152,12 @@ Grafik omzet:
 ### `pages/Master.jsx` — `/master` (admin)
 Pengelola data master dalam satu halaman: tab/section region, cabang, divisi, principal, brand, jabatan (pohon organisasi dengan `PositionRow`), user, dan kriteria. Import workbook master + unduh template tersedia di sini. `PositionRow` me-render satu baris jabatan beserta anak-anaknya secara rekursif.
 
+### `pages/MasterUsersSection.jsx`
+Section tab Akun (`UsersSection`): pencarian, form tambah/edit akun (role, cabang, ikon avatar), dan daftar akun.
+
+### `pages/MasterSections.jsx`
+Section kecil `AccessSection` (matriks akses halaman) dan `CriteriaSection` dari `Master.jsx`. `CriteriaSection`: dropdown Jenis Jabatan (BM/SPV/SALES) + checkbox kriteria tipe itu, status membaca kriteria yang benar-benar terpasang di jabatan (bukan preset statis), tombol `Terapkan ke N jabatan` (konfirmasi, menimpa semua jabatan sejenis) dan `Kembalikan ke preset`. Di bawahnya daftar kriteria bisa rename (blur), ditambah lewat form inline `Tambah Kriteria`, dan dihapus ke `Sampah` (`<details>` dengan tombol Kembalikan). Label reserved tidak bisa dihapus/dibuat ulang (guard di server + tombol dimatikan di klien).
+
 ### `pages/PositionRow.jsx`
 `PositionRow` (baris jabatan: indikator aktif, toggle, edit, hapus) dan `InlinePrincipalForm` (form principal inline per divisi), dipisah dari `Master.jsx` (`PositionRow` tetap di-re-export dari `Master` untuk kompatibilitas).
 
@@ -168,7 +174,8 @@ Layar "tidak ada halaman yang bisa diakses" dengan tombol keluar — tujuan redi
 
 | Komponen | Ekspor | Kegunaan |
 |---|---|---|
-| `Layout.jsx` | `Layout` (default) | Kerangka aplikasi: topbar ramping, drawer navigasi slide-over, menu akun dari avatar, breadcrumb, area konten scroll, footer |
+| `Layout.jsx` | `Layout` (default) | Kerangka aplikasi: topbar ramping, drawer navigasi slide-over, menu akun dari avatar, breadcrumb, area konten scroll, footer, FAB kembali ke Dashboard (kiri bawah) |
+| `ErrorBoundary.jsx` | `ErrorBoundary` (default) | Penjaga render: error komponen anak menampilkan fallback pemulihan (Muat Ulang / Ke Dashboard) alih-alih halaman kosong; di App dibungkus per pathname sehingga pindah halaman mengaturnya ulang |
 | `ComboSelect.jsx` | `ComboSelect` | Combobox ketik-atau-pilih (panel + searchbar, mode select via `displayValue`, mode `compact`, `ariaLabel`, listbox ARIA) |
 | `Modal.jsx` | `Modal` | Dialog generik (overlay, judul, penutup) |
 | `Confirm.jsx` | `ConfirmProvider`, `useConfirm` | Konfirmasi imperatif `confirm({...})` berbasis promise |
@@ -206,6 +213,9 @@ Layar "tidak ada halaman yang bisa diakses" dengan tombol keluar — tujuan redi
 | `omzetAchievement(rows)` | Nilai tercapai omzet saja |
 | `golonganStats(rows)` | Statistik brand: jumlah brand, tercapai (≥50%), di bawah 50% — untuk GOLONGAN PRODUK & penalti |
 | `buildGolonganRowsPayload(rows)` | Serialisasi baris editor → payload API (prefix `DIVISI:`/`TOTALDIVISI:` pada label seksi) |
+
+### `lib/criteriaPresets.js`
+`presetCriteriaIds(type, criteria)` — ID kriteria dari preset per tipe jabatan (BM ringkas, SPV tanpa CALL COMPLIANCE, SALES lengkap). Dipakai form Jabatan User: memilih tipe langsung mengisi checkbox kriteria, dan tombol "Sesuai Jabatan" mengembalikannya ke preset.
 
 ### `lib/criteria.js`
 `isGugurCriteria(row)` — baris kriteria berstatus gugur (untuk penandaan visual).

@@ -164,7 +164,11 @@ export function importRoutes() {
           return true;
         } catch (err: any) {
           if (isDupError(err)) report[sheet].skipped += 1;
-          else fail(sheet, row, String(err?.sqlMessage || err?.message || 'Gagal menyimpan baris.'));
+          else {
+            // Pesan DB mentah (SQL/constraint) tidak diteruskan ke klien.
+            console.error(`[import-master] ${sheet} baris ${row} gagal:`, err);
+            fail(sheet, row, 'Gagal menyimpan baris.');
+          }
           return false;
         }
       };

@@ -8,7 +8,7 @@ import { toApiPeriod, fromApiPeriod } from '../lib/period';
 import { fmtNum, fmtMoney0, fmtPct } from '../lib/format';
 
 import { docPeriodLabel, docMatchesSpv } from '../lib/docFilters';
-import { docMatchesScope, docMatchesPeriodeRange, docPosition, positionBranchId, sortDocsByHierarchy } from '../lib/docHierarchy';
+import { docMatchesScope, docMatchesPeriodeRange, docPosition, positionBranchId, salesDisplay, sortDocsByHierarchy } from '../lib/docHierarchy';
 import { branchRegionIds } from '../lib/orgTree';
 import { isPositionActive } from '../lib/positionFilters';
 import MonthPicker from '../components/MonthPicker';
@@ -24,6 +24,22 @@ import { Search, ChevronLeft, ChevronRight, Plus, Loader2, FolderOpen, Download,
 
 const childrenOf = (positions, id) => positions.filter((p) => p.parent_position_id === id);
 const parentOf = (positions, p) => positions.find((x) => x.id === p.parent_position_id);
+
+// Hanya satu layout (desktop/mobile) yang dirender sesuai breakpoint lg,
+// bukan dua pohon yang disembunyikan CSS.
+function useIsMobile() {
+  const query = '(max-width: 1023px)';
+  const [matches, setMatches] = useState(() => (typeof window !== 'undefined' && window.matchMedia ? window.matchMedia(query).matches : false));
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return undefined;
+    const mq = window.matchMedia(query);
+    const onChange = (e) => setMatches(e.matches);
+    onChange(mq);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+  return matches;
+}
 
 
 const FILTERS_KEY = 'insetif-filters';
@@ -77,6 +93,7 @@ export default function Insetif({
   // Filter bertahan saat pindah halaman (sessionStorage per tab); hanya tombol
   // Reset yang mengosongkannya. URL ?name= tetap menang bila ada.
   const [savedFilters] = useState(loadSavedFilters);
+  const isMobile = useIsMobile();
   const [search, setSearch] = useState(savedFilters.search || nameParam);
   const [areaId, setAreaId] = useState(savedFilters.areaId || '');
   const [branchId, setBranchId] = useState(cabangParam || savedFilters.branchId || '');
@@ -150,9 +167,9 @@ export default function Insetif({
         setPeriodStart(fromApiPeriod(doc.period) || '');
         setPeriodEnd(fromApiPeriod(doc.period_end || doc.period) || '');
       })
-      .catch(() => {});
+      .catch((err) => { if (!cancelled) toast('error', errMsg(err)); });
     return () => { cancelled = true; };
-  }, [openDocParam, setDocuments]);
+  }, [openDocParam, setDocuments, toast]);
 
   // Sidebar width events
   useEffect(() => {
@@ -170,10 +187,10 @@ export default function Insetif({
     setFullLoading(true);
     getDocument(activeDocId)
       .then((r) => { if (!cancelled) setFullDoc(r.document); })
-      .catch(() => { if (!cancelled) setFullDoc(null); })
+      .catch((err) => { if (!cancelled) { setFullDoc(null); toast('error', errMsg(err)); } })
       .finally(() => { if (!cancelled) setFullLoading(false); });
     return () => { cancelled = true; };
-  }, [activeDocId]);
+  }, [activeDocId, toast]);
 
   // Filter options
   const branches = useMemo(() => masterData.branches || [], [masterData.branches]);
@@ -358,12 +375,13 @@ export default function Insetif({
     setHistoryLoading(true);
     getDocumentHistory(activeDocId)
       .then(({ history }) => { if (!cancelled) setHistoryData(history || []); })
-      .catch(() => { if (!cancelled) setHistoryData([]); })
+      .catch((err) => { if (!cancelled) { setHistoryData([]); toast('error', errMsg(err)); } })
       .finally(() => { if (!cancelled) setHistoryLoading(false); });
     return () => { cancelled = true; };
-  }, [activeDocId]);
+  }, [activeDocId, toast]);
 
   const activeDoc = documents.find((d) => d.id === activeDocId);
+  const activeSalesDisplay = activeDoc ? salesDisplay(activeDoc, positions, positionByName) : { code: '-', name: '-' };
   const activeBranchId = activeDoc ? positionBranchId(docPosition(activeDoc, positions, positionByName), positions) : null;
   const activeBranchName = activeBranchId ? (branchNameById.get(String(activeBranchId)) || '') : '';
   const canEditDoc = !!activeDoc && ['officer', 'superadmin'].includes(user?.role);
@@ -472,7 +490,8 @@ export default function Insetif({
   return (
     <div className="min-h-screen bg-[var(--bg)]">
       {/* ===== DESKTOP LAYOUT ===== */}
-      <div className="hidden lg:flex lg:flex-col lg:min-h-screen">
+      {!isMobile && (
+      <div className="flex flex-col min-h-screen">
         {/* Page Header + Top Filter Bar */}
         <header className="bg-[var(--bg)] border-b border-[var(--line)] px-0 py-2">
           <div className="max-w-full">
@@ -650,7 +669,8 @@ export default function Insetif({
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2">
                         <h2 id="detailHeading" className="min-w-0 truncate text-[17px] font-bold tracking-[-0.01em] leading-tight text-[var(--ink)]">
-                          {activeDoc.salesman || 'Tanpa nama sales'}
+                          {activeSalesDisplay.code !== '-' && <span className="mr-1.5 rounded border border-[var(--line)] bg-[var(--bg)] px-1.5 py-px align-middle text-[10px] font-bold text-[var(--ink-2)]">{activeSalesDisplay.code}</span>}
+                          {activeSalesDisplay.name === '-' ? 'Tanpa nama sales' : activeSalesDisplay.name}
                         </h2>
                         <RolePill label={activeDoc.doc_kind === 'spv' ? 'SPV' : 'SALES'} />
                       </div>
@@ -695,7 +715,7 @@ export default function Insetif({
                         <Loader2 className="size-4 animate-spin" aria-hidden="true" /> Memuat isi dokumen…
                       </p>
                     ) : fullDoc ? (
-                      <FullDocPreview doc={fullDoc} />
+                      <FullDocPreview doc={fullDoc} positions={positions} positionByName={positionByName} />
                     ) : (
                       <dl className="grid grid-cols-2 gap-x-5 gap-y-4 mt-4">
                         <div className="col-span-2">
@@ -760,9 +780,11 @@ export default function Insetif({
         )}
         </main>
       </div>
+      )}
 
       {/* ===== MOBILE LAYOUT ===== */}
-      <div className="lg:hidden pb-20 px-4 py-4">
+      {isMobile && (
+      <div className="pb-20 px-4 py-4">
         <section className="card bg-white border border-[var(--line)] rounded-[var(--radius)] shadow-[var(--shadow)] overflow-hidden" aria-labelledby="page-title-mobile">
           <div className="flex flex-col items-start justify-between gap-3 p-4 border-b border-[var(--line)]">
             <div>
@@ -849,6 +871,7 @@ export default function Insetif({
                 {paginatedDocs.map((doc) => {
                   const isSelected = doc.id === activeDocId;
                   const pos = positionByName.get(doc.salesman);
+                  const sd = salesDisplay(doc, positions, positionByName);
                   const posType = doc.doc_kind === 'spv' ? 'SPV' : (pos?.position_type || '');
                   const division = doc.divisi || (doc.division_id ? divisionNameById.get(String(doc.division_id)) : '') || '';
                   const products = principalList(doc);
@@ -867,7 +890,7 @@ export default function Insetif({
                       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectDoc(doc.id); }}}
                       tabIndex={0}
                       aria-current={isSelected ? 'true' : undefined}
-                      aria-label={`Buka dokumen ${doc.salesman || 'Tanpa nama sales'}, periode ${docPeriodLabel(doc)}`}
+                      aria-label={`Buka dokumen ${sd.name === '-' ? 'Tanpa nama sales' : sd.name}, periode ${docPeriodLabel(doc)}`}
                     >
                       <div className="flex items-center gap-2">
                         {exportMode && (
@@ -879,18 +902,19 @@ export default function Insetif({
                             onKeyDown={(e) => e.stopPropagation()}
                             style={{ width: 14, height: 14, minHeight: 0, padding: 0 }}
                             className="shrink-0 accent-[var(--primary)]"
-                            aria-label={`Pilih ${doc.salesman || 'dokumen'} untuk diekspor`}
+                            aria-label={`Pilih ${sd.name === '-' ? 'dokumen' : sd.name} untuk diekspor`}
                           />
                         )}
                         <p className="min-w-0 flex-1 truncate text-[12.5px] font-bold leading-tight text-[var(--ink)]">
-                          {doc.salesman || 'Tanpa nama sales'}
+                          {sd.code !== '-' && <span className="mr-1.5 rounded border border-[var(--line)] bg-[var(--bg)] px-1 py-px text-[9.5px] font-bold text-[var(--ink-2)]">{sd.code}</span>}
+                          {sd.name === '-' ? 'Tanpa nama sales' : sd.name}
                         </p>
                         <span className="shrink-0 whitespace-nowrap text-[10.5px] text-[var(--ink-3)]">{docPeriodLabel(doc)}</span>
                       </div>
                       <div className="flex min-w-0 items-center gap-1.5 text-[10.5px] text-[var(--ink-2)]">
                         <RolePill label={posType || (doc.doc_kind === 'spv' ? 'SPV' : 'SALES')} />
-                        {division && <span className="truncate">{division}</span>}
-                        {division && cardPlace && <span aria-hidden="true">·</span>}
+                        <span className="truncate">{division || 'Tanpa Divisi'}</span>
+                        {cardPlace && <span aria-hidden="true">·</span>}
                         {cardPlace && <span className="truncate">{cardPlace}</span>}
                       </div>
                       <div className="flex items-center justify-between gap-2">
@@ -944,11 +968,12 @@ export default function Insetif({
           </div>
         </section>
       </div>
+      )}
 
       {/* Mobile Detail Overlay */}
-      {activeDoc && (
+      {isMobile && activeDoc && (
         <div
-          className="lg:hidden fixed inset-0 z-50 bg-[var(--bg)] overflow-y-auto"
+          className="fixed inset-0 z-50 bg-[var(--bg)] overflow-y-auto"
           role="dialog"
           aria-modal="true"
           aria-labelledby="mobile-detail-heading"
@@ -973,7 +998,8 @@ export default function Insetif({
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2">
                       <h2 id="mobile-detail-heading" className="min-w-0 truncate text-[17px] font-bold tracking-[-0.01em] leading-tight text-[var(--ink)]">
-                        {activeDoc.salesman || 'Tanpa nama sales'}
+                        {activeSalesDisplay.code !== '-' && <span className="mr-1.5 rounded border border-[var(--line)] bg-[var(--bg)] px-1.5 py-px align-middle text-[10px] font-bold text-[var(--ink-2)]">{activeSalesDisplay.code}</span>}
+                        {activeSalesDisplay.name === '-' ? 'Tanpa nama sales' : activeSalesDisplay.name}
                       </h2>
                       <RolePill label={activeDoc.doc_kind === 'spv' ? 'SPV' : 'SALES'} />
                     </div>

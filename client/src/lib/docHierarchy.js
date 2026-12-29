@@ -67,6 +67,20 @@ function hierarchyKey(doc, positions, positionByName) {
   };
 }
 
+// Tampilan nama sales untuk Analisa: nama orang mengikuti Master Data
+// (jabatan), prefix perusahaan (PBJ/LIJ/PIJ) tampil terpisah sebagai kode —
+// bukan menempel di nama. Kode = sales_code jabatan bila ada, else prefix.
+export function salesDisplay(doc, positions = [], positionByName = new Map()) {
+  const pos = docPosition(doc, positions, positionByName);
+  const full = String(pos?.name || doc?.salesman || '').trim();
+  const m = /^([A-Za-z]+)-(.+)$/.exec(full);
+  const docM = /^([A-Za-z]+)-/.exec(String(doc?.salesman || '').trim());
+  const prefix = ((m?.[1] || docM?.[1] || '').toUpperCase());
+  const name = (m ? m[2].trim() : full) || '-';
+  const code = pos?.sales_code || prefix || '-';
+  return { code, name };
+}
+
 // Urutan: BM, lalu semua dokumen SPV, baru sales-salesnya per SPV.
 export function sortDocsByHierarchy(docs, positions = [], positionByName = new Map()) {
   return [...docs].sort((a, b) => {

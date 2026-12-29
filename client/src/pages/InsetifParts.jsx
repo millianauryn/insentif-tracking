@@ -6,7 +6,7 @@ import MonthPicker from '../components/MonthPicker';
 import { Search, X, SlidersHorizontal, Package } from 'lucide-react';
 import { fmtMoney0 } from '../lib/format';
 import { docPeriodLabel } from '../lib/docFilters';
-import { docPosition, positionBranchId } from '../lib/docHierarchy';
+import { docPosition, positionBranchId, salesDisplay } from '../lib/docHierarchy';
 import { principalList } from './DocPreview';
 
 // Bagian halaman Analisa Dokumen: pill jenis, filter atas, header sidebar, kartu dokumen.
@@ -76,7 +76,7 @@ export function TopFilterBar({
     areaId && { key: 'area', label: areaLabel, clear: () => { onArea(''); onBranch(''); onSpv(''); onSales(''); } },
     branchId && { key: 'cabang', label: branchLabel, clear: () => { onBranch(''); onSpv(''); onSales(''); } },
     spvId && { key: 'spv', label: spvLabel, clear: () => { onSpv(''); onSales(''); } },
-    salesId && { key: 'sales', label: salesLabel, clear: () => onSales('') },
+    salesId && { key: 'sales', label: salesLabel.replace(/^[A-Za-z]+-/, ''), clear: () => onSales('') },
     divisionId && { key: 'divisi', label: divisionLabel, clear: () => onDivision('') },
     principal && { key: 'principal', label: principal, clear: () => onPrincipal('') },
     periodStart && { key: 'periode-awal', label: `Awal ${periodStart}`, clear: () => onPeriodStart('') },
@@ -294,6 +294,7 @@ export function DocumentCard({
   ref,
 }) {
   const pos = positionByName.get(doc.salesman);
+  const sd = salesDisplay(doc, positions, positionByName);
   const posType = doc.doc_kind === 'spv' ? 'SPV' : (pos?.position_type || '');
   const division = doc.divisi || (doc.division_id ? divisionNameById?.get(String(doc.division_id)) : '') || '';
   // Kartu sidebar menampilkan nama cabang (dari posisi sales/SPV); wilayah hanya cadangan.
@@ -314,7 +315,7 @@ export function DocumentCard({
       onKeyDown={onKeyDown}
       tabIndex={0}
       aria-current={isSelected ? 'true' : undefined}
-      aria-label={`Buka dokumen ${doc.salesman || 'Tanpa nama sales'}, periode ${docPeriodLabel(doc)}`}
+      aria-label={`Buka dokumen ${sd.name === '-' ? 'Tanpa nama sales' : sd.name}, periode ${docPeriodLabel(doc)}`}
     >
       {/* Baris 1: nama sales kiri, periode kanan */}
       <div className="flex items-center gap-2">
@@ -327,11 +328,12 @@ export function DocumentCard({
             onKeyDown={(e) => e.stopPropagation()}
             style={{ width: 14, height: 14, minHeight: 0, padding: 0 }}
             className="shrink-0 accent-[var(--primary)]"
-            aria-label={`Pilih ${doc.salesman || 'dokumen'} untuk diekspor`}
+            aria-label={`Pilih ${sd.name === '-' ? 'dokumen' : sd.name} untuk diekspor`}
           />
         )}
         <p className="min-w-0 flex-1 truncate text-[12.5px] font-bold leading-tight text-[var(--ink)] group-hover:text-[var(--primary)] transition-colors">
-          {doc.salesman || 'Tanpa nama sales'}
+          {sd.code !== '-' && <span className="mr-1.5 rounded border border-[var(--line)] bg-[var(--bg)] px-1 py-px text-[9.5px] font-bold text-[var(--ink-2)]">{sd.code}</span>}
+          {sd.name === '-' ? 'Tanpa nama sales' : sd.name}
         </p>
         <span className="shrink-0 whitespace-nowrap text-[10.5px] text-[var(--ink-3)]">{docPeriodLabel(doc)}</span>
       </div>
@@ -339,8 +341,8 @@ export function DocumentCard({
       {/* Baris 2: pill role + divisi + wilayah */}
       <div className="flex min-w-0 items-center gap-1.5 text-[10.5px] text-[var(--ink-2)]">
         <RolePill label={posType || (doc.doc_kind === 'spv' ? 'SPV' : 'SALES')} />
-        {division && <span className="truncate">{division}</span>}
-        {division && cardPlace && <span aria-hidden="true">·</span>}
+        <span className="truncate">{division || 'Tanpa Divisi'}</span>
+        {cardPlace && <span aria-hidden="true">·</span>}
         {cardPlace && <span className="truncate">{cardPlace}</span>}
       </div>
 

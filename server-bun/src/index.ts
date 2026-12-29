@@ -210,6 +210,9 @@ function buildApp() {
         active: users.active, avatarKey: users.avatarKey, avatarColor: users.avatarColor,
       }).from(users).where(eq(users.username, username)).limit(1).then((r) => r[0]);
       if (!user || !user.active) {
+        // Verifikasi palsu menyamakan waktu respons agar username yang tidak ada
+        // tidak terdeteksi lewat perbedaan timing.
+        await verifyPassword(password, `${'0'.repeat(32)}:${'0'.repeat(128)}`);
         await recordLogin(String(username || ''), null, ip, false);
         throw unauthorized('AUTH_INVALID', 'Invalid credentials');
       }
@@ -345,7 +348,8 @@ function buildApp() {
       cookieSecure: isCookieSecure(),
     }));
 
-  if (process.env.NODE_ENV !== 'production') app.use(devAuthRoutes());
+  // Dev-login hanya dengan flag eksplisit (default aman di semua lingkungan).
+  if (process.env.ALLOW_DEV_LOGIN === '1') app.use(devAuthRoutes());
 
   app
     .get('/robots.txt', ({ set }) => {
@@ -388,13 +392,34 @@ process.on('unhandledRejection', (reason: any) => {
   console.error('[UNHANDLED REJECTION]', reason?.message ? reason.message : String(reason));
 });
 
-if (!process.env.NODE_ENV) {
-  process.env.NODE_ENV = 'development';
-  console.warn('WARNING: NODE_ENV tidak diset -> development. /api/auth/dev-login AKTIF. Untuk production: set NODE_ENV=production.');
+if (process.env.ALLOW_DEV_LOGIN === '1' && process.env.NODE_ENV === 'production') {
+  console.warn('WARNING: ALLOW_DEV_LOGIN=1 aktif di production. /api/auth/dev-login terbuka — matikan setelah selesai.');
 }
 
 export async function startServer() {
-  await seedDatabase();
+  // Tunggu database siap (container MariaDB mungkin belum menerima koneksi
+  // saat API start): coba seed berulang, menyerah hanya setelah batas waktu.
+  let lastSeedError: any = null;
+  for (let attempt = 1; attempt <= 30; attempt += 1) {
+    try {
+      await seedDatabase();
+      lastSeedError = null;
+      break;
+    } catch (err: any) {
+      lastSeedError = err;
+      console.warn(`[startup] seedDatabase gagal (percobaan ${attempt}/30): ${err?.message || err}`);
+      await Bun.sleep(2000);
+    }
+  }
+  if (lastSeedError) throw lastSeedError;
+
+  // Job export yang tertinggal dari proses sebelumnya tidak bisa dilanjutkan
+  // (payload antrean hanya di memori) — tandai gagal agar polling klien berhenti.
+  try {
+    await db.execute(sql`UPDATE export_jobs SET status = 'failed', error = 'Server restart saat export berjalan' WHERE status IN ('queued', 'running')`);
+  } catch (err: any) {
+    console.warn('[startup] reset export_jobs gagal:', err?.message || err);
+  }
 
   // Buang sesi kedaluwarsa saat start + sekali sehari.
   const sweep = () => db.delete(sessions).where(sql`${sessions.expiresAt} < NOW()`);

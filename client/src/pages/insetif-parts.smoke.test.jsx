@@ -67,7 +67,9 @@ describe('InsetifParts render smoke', () => {
         onKeyDown={noop}
       />,
     );
-    expect(html).toContain('PBJ-NAFISAH');
+    // Nama mengikuti Master Data: kode terpisah, nama tanpa prefix menempel.
+    expect(html).toContain('NAFISAH');
+    expect(html).not.toContain('PBJ-NAFISAH');
     expect(html).toContain('ENESIS');
   });
 

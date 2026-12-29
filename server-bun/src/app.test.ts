@@ -39,6 +39,7 @@ beforeAll(async () => {
   process.env.NODE_ENV = 'test';
   process.env.SUPERADMIN_USERNAME = 'admin';
   process.env.SUPERADMIN_PASSWORD = 'test-password';
+  process.env.ALLOW_DEV_LOGIN = '1';
 
   const setup = await mysql.createConnection({ ...BASE, database: TEST_DB });
   await setup.query('SET FOREIGN_KEY_CHECKS = 0');
@@ -370,5 +371,288 @@ describe('server Bun + Elysia + MariaDB', () => {
     const body = await res.json() as any;
     expect(body.user.page_access.insetif).toBe(true);
     expect(body.user.page_access.documents_sales).toBe(false);
+  });
+
+  it('criteria-summary hanya mengembalikan dokumen milik sendiri untuk officer', async () => {
+    const { sql } = await import('drizzle-orm');
+    const { run } = await import('./db.ts');
+    const { hashPassword } = await import('./auth.ts');
+    const hash = await hashPassword('rahasia123');
+    await run(sql`INSERT INTO users (username, password_hash, role, active) VALUES ('sum_a', ${hash}, 'officer', 1)`);
+    await run(sql`INSERT INTO users (username, password_hash, role, active) VALUES ('sum_b', ${hash}, 'officer', 1)`);
+    const a = await loginAs('sum_a', 'rahasia123');
+    const b = await loginAs('sum_b', 'rahasia123');
+    expect(a.status).toBe(200);
+    expect(b.status).toBe(200);
+
+    const formats = await (await authed('/api/document-formats')).json() as any;
+    const salesFormatId = formats.formats.find((f: any) => f.name === 'Sales').id;
+    // Salesman wajib ada sebagai jabatan SALES aktif (aturan input).
+    for (const name of ['SUM-A', 'SUM-B']) {
+      await authed('/api/positions', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-csrf-token': csrf },
+        body: JSON.stringify({ name, position_type: 'SALES' }),
+      });
+    }
+    const mkDoc = (sess: any, salesman: string) => call('/api/documents', {
+      method: 'POST',
+      headers: { cookie: sess.cookie, 'content-type': 'application/json', 'x-csrf-token': sess.csrf },
+      body: JSON.stringify({
+        format_id: salesFormatId, salesman, period: '2026-02',
+        golongan_rows: [{ label: 'BRANDUJI', target: 100, achievement: 120, sort_order: 0, is_group: 0 }],
+        criteria_rows: [],
+      }),
+    });
+    const docA = await (await mkDoc(a, 'SUM-A')).json() as any;
+    const docB = await (await mkDoc(b, 'SUM-B')).json() as any;
+    expect(docA.document?.id).toBeTruthy();
+    expect(docB.document?.id).toBeTruthy();
+
+    const asA = await call(`/api/documents/criteria-summary?ids=${docA.document.id},${docB.document.id}`, { headers: { cookie: a.cookie } });
+    expect(asA.status).toBe(200);
+    const bodyA = await asA.json() as any;
+    expect(bodyA.summaries.map((s: any) => s.id)).toEqual([docA.document.id]);
+    expect(bodyA.summaries[0].criteria_rows.length).toBeGreaterThan(0);
+  });
+
+  it('import SPV di luar cabang officer ditolak per sheet', async () => {
+    const { sql } = await import('drizzle-orm');
+    const { run } = await import('./db.ts');
+    const { hashPassword } = await import('./auth.ts');
+    const ExcelJS = (await import('exceljs')).default;
+
+    const postAdmin = (path: string, body: any) => authed(path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-csrf-token': csrf },
+      body: JSON.stringify(body),
+    });
+    const reg = await (await postAdmin('/api/master-data/regions', { name: 'REG-UJI' })).json() as any;
+    const br1 = await (await postAdmin('/api/master-data/branches', { name: 'CAB-1', region_id: reg.region.id, city: 'KOTA1' })).json() as any;
+    const br2 = await (await postAdmin('/api/master-data/branches', { name: 'CAB-2', region_id: reg.region.id, city: 'KOTA2' })).json() as any;
+    const pos2 = await (await postAdmin('/api/positions', { name: 'SPV CABANG2', position_type: 'SPV', branch_ids: [br2.branch.id] })).json() as any;
+    expect(pos2.position?.id).toBeTruthy();
+
+    const hash = await hashPassword('rahasia123');
+    await run(sql`INSERT INTO users (username, password_hash, role, active) VALUES ('spv_bypass', ${hash}, 'officer', 1)`);
+    await run(sql`INSERT INTO user_branches (user_id, branch_id) SELECT id, ${br1.branch.id} FROM users WHERE username = 'spv_bypass'`);
+    const off = await loginAs('spv_bypass', 'rahasia123');
+    expect(off.status).toBe(200);
+
+    const formats = await (await authed('/api/document-formats')).json() as any;
+    const spvFormatId = formats.formats.find((f: any) => f.name === 'SPV').id;
+
+    // Jalur manual ditolak scope (pembanding).
+    const manual = await call('/api/documents', {
+      method: 'POST',
+      headers: { cookie: off.cookie, 'content-type': 'application/json', 'x-csrf-token': off.csrf },
+      body: JSON.stringify({ doc_kind: 'spv', format_id: spvFormatId, position_id: pos2.position.id, period: '2026-02', period_end: '2026-02' }),
+    });
+    expect(manual.status).toBe(403);
+
+    // Jalur import juga harus ditolak per sheet.
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet('SPV UJI');
+    ws.getCell('A1').value = 'PERHITUNGAN  INSENTIVE';
+    ws.getCell('A2').value = 'WILAYAH : KOTA2';
+    ws.getCell('A3').value = 'JABATAN : SUPERVISOR';
+    ws.getCell('A4').value = 'NAMA PEJABAT : SPV CABANG2';
+    ws.getCell('A5').value = 'BULAN : FEBRUARI 2026';
+    ws.getCell('A7').value = 'GOLONGAN';
+    ws.getCell('A8').value = 'ZZBRAND'; ws.getCell('B8').value = 1000; ws.getCell('C8').value = 1200; ws.getCell('D8').value = 1.2;
+    const buf: any = await wb.xlsx.writeBuffer();
+    const form = new FormData();
+    form.append('file', new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'spv-uji.xlsx');
+    form.append('format_id', String(spvFormatId));
+    form.append('sheets_b64', Buffer.from(JSON.stringify(['SPV UJI']), 'utf8').toString('base64'));
+    const imp = await call('/api/documents/import-excel', {
+      method: 'POST',
+      headers: { cookie: off.cookie, 'x-csrf-token': off.csrf },
+      body: form,
+    });
+    expect(imp.status).toBe(200);
+    const impBody = await imp.json() as any;
+    expect(impBody.report[0].action).toBe('failed');
+    expect(impBody.report[0].error).toContain('di luar cabang');
+  });
+
+  it('input sales wajib salesman yang ada di database (POST + import)', async () => {
+    const ExcelJS = (await import('exceljs')).default;
+    const formats = await (await authed('/api/document-formats')).json() as any;
+    const salesFormatId = formats.formats.find((f: any) => f.name === 'Sales').id;
+    const postDoc = (salesman: string) => call('/api/documents', {
+      method: 'POST',
+      headers: { cookie: cookies, 'content-type': 'application/json', 'x-csrf-token': csrf },
+      body: JSON.stringify({
+        format_id: salesFormatId, salesman, period: '2026-03', wilayah: 'KOTA UJI',
+        golongan_rows: [{ label: 'BRANDUJI', target: 100, achievement: 120, sort_order: 0, is_group: 0 }],
+        criteria_rows: [],
+      }),
+    });
+
+    // Nama belum ada di master jabatan -> ditolak 422 dengan pesan jelas.
+    const unknown = await postDoc('PBJ-BELUMADA');
+    expect(unknown.status).toBe(422);
+    const unknownBody = await unknown.json() as any;
+    expect(unknownBody.error.message).toContain('tidak ada di database');
+
+    // Buat jabatan SALES-nya; nama setelah prefix divisi cocok unik.
+    const created = await (await authed('/api/positions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-csrf-token': csrf },
+      body: JSON.stringify({ name: 'UJIAT', position_type: 'SALES' }),
+    })).json() as any;
+    expect(created.position?.id).toBeTruthy();
+
+    const known = await postDoc('PBJ-UJIAT');
+    expect(known.status).toBe(201);
+    const knownBody = await known.json() as any;
+    expect(knownBody.document.salesman_position_id).toBe(created.position.id);
+
+    // Import: sheet salesman tak dikenal gagal per sheet; yang dikenal dibuat.
+    const wb = new ExcelJS.Workbook();
+    const mkSheet = (name: string, salesman: string) => {
+      const ws = wb.addWorksheet(name);
+      ws.getCell('A1').value = 'PERHITUNGAN  INSENTIVE';
+      ws.getCell('A2').value = 'WILAYAH : KOTA UJI';
+      ws.getCell('A3').value = `SALESMAN : ${salesman}`;
+      ws.getCell('A5').value = 'BULAN : APRIL 2026';
+      ws.getCell('A7').value = 'GOLONGAN';
+      ws.getCell('A8').value = 'ZZBRAND'; ws.getCell('B8').value = 1000; ws.getCell('C8').value = 1200; ws.getCell('D8').value = 1.2;
+    };
+    mkSheet('UJI KNOWN', 'PBJ-UJIAT');
+    mkSheet('UJI UNKNOWN', 'PBJ-TIDAKADA');
+    const buf: any = await wb.xlsx.writeBuffer();
+    const form = new FormData();
+    form.append('file', new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'uji.xlsx');
+    form.append('format_id', String(salesFormatId));
+    form.append('sheets_b64', Buffer.from(JSON.stringify(['UJI KNOWN', 'UJI UNKNOWN']), 'utf8').toString('base64'));
+    const imp = await call('/api/documents/import-excel', {
+      method: 'POST',
+      headers: { cookie: cookies, 'x-csrf-token': csrf },
+      body: form,
+    });
+    expect(imp.status).toBe(200);
+    const impBody = await imp.json() as any;
+    const bySheet = Object.fromEntries(impBody.report.map((r: any) => [r.sheet, r]));
+    expect(bySheet['UJI UNKNOWN'].action).toBe('failed');
+    expect(bySheet['UJI UNKNOWN'].error).toContain('tidak ada di database');
+    expect(bySheet['UJI KNOWN'].action).toBe('created');
+  });
+
+  it('salesman tak dikenal dari file tercatat untuk superadmin dan hilang setelah jabatan dibuat', async () => {
+    const { sql } = await import('drizzle-orm');
+    const { run } = await import('./db.ts');
+    const { hashPassword } = await import('./auth.ts');
+    const ExcelJS = (await import('exceljs')).default;
+
+    const postAdmin = (path: string, body: any) => authed(path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-csrf-token': csrf },
+      body: JSON.stringify(body),
+    });
+    const reg = await (await postAdmin('/api/master-data/regions', { name: 'REG-UNK' })).json() as any;
+    const br = await (await postAdmin('/api/master-data/branches', { name: 'CAB-UNK', region_id: reg.region.id, city: 'KOTAUNK' })).json() as any;
+    expect(br.branch?.id).toBeTruthy();
+
+    const hash = await hashPassword('rahasia123');
+    await run(sql`INSERT INTO users (username, password_hash, role, active) VALUES ('unk_off', ${hash}, 'officer', 1)`);
+    await run(sql`INSERT INTO user_branches (user_id, branch_id) SELECT id, ${br.branch.id} FROM users WHERE username = 'unk_off'`);
+    const off = await loginAs('unk_off', 'rahasia123');
+    expect(off.status).toBe(200);
+
+    const formats = await (await authed('/api/document-formats')).json() as any;
+    const salesFormatId = formats.formats.find((f: any) => f.name === 'Sales').id;
+
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet('UJI UNK');
+    ws.getCell('A1').value = 'PERHITUNGAN  INSENTIVE';
+    ws.getCell('A2').value = 'WILAYAH : KOTAUNK';
+    ws.getCell('A3').value = 'SALESMAN : PBJ-ORANGBARU';
+    ws.getCell('A5').value = 'BULAN : MEI 2026';
+    ws.getCell('A7').value = 'GOLONGAN';
+    ws.getCell('A8').value = 'ZZBRAND'; ws.getCell('B8').value = 1000; ws.getCell('C8').value = 1200; ws.getCell('D8').value = 1.2;
+    const buf: any = await wb.xlsx.writeBuffer();
+    const form = new FormData();
+    form.append('file', new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'unk.xlsx');
+    form.append('format_id', String(salesFormatId));
+    form.append('sheets_b64', Buffer.from(JSON.stringify(['UJI UNK']), 'utf8').toString('base64'));
+    const imp = await call('/api/documents/import-excel', {
+      method: 'POST',
+      headers: { cookie: off.cookie, 'x-csrf-token': off.csrf },
+      body: form,
+    });
+    expect(imp.status).toBe(200);
+    const impBody = await imp.json() as any;
+    expect(impBody.report[0].action).toBe('failed');
+    expect(impBody.report[0].error).toContain('tidak ada di database');
+
+    // Officer tidak bisa melihat daftarnya.
+    const asOfficer = await call('/api/master-data/unknown-salesmen', { headers: { cookie: off.cookie } });
+    expect(asOfficer.status).toBe(403);
+
+    // Superadmin melihatnya lengkap dengan kode, wilayah, area, cabang.
+    const asAdmin = await authed('/api/master-data/unknown-salesmen');
+    expect(asAdmin.status).toBe(200);
+    const listBody = await asAdmin.json() as any;
+    const entry = (listBody.unknown_salesmen || []).find((u: any) => u.name === 'PBJ-ORANGBARU');
+    expect(entry).toBeTruthy();
+    expect(entry.code).toBe('PBJ');
+    expect(entry.wilayah).toBe('KOTAUNK');
+    expect(entry.area_name).toBe('REG-UNK');
+    expect(entry.branch_name).toBe('CAB-UNK');
+    expect(Number(entry.occurrences)).toBeGreaterThanOrEqual(1);
+
+    // Jabatan SALES dibuat (nama tanpa prefix) -> catatan otomatis hilang.
+    const posRes = await postAdmin('/api/positions', { name: 'ORANGBARU', position_type: 'SALES' });
+    expect(posRes.status).toBe(201);
+    const afterBody = await (await authed('/api/master-data/unknown-salesmen')).json() as any;
+    expect((afterBody.unknown_salesmen || []).some((u: any) => u.name === 'PBJ-ORANGBARU')).toBe(false);
+  });
+
+  it('kriteria bisa ditambah, dihapus ke sampah, lalu dikembalikan', async () => {
+    const jsonHeaders = { 'content-type': 'application/json', 'x-csrf-token': csrf };
+    const activeLabels = async () => ((await (await authed('/api/criteria-definitions')).json() as any).criteria as any[]);
+
+    const created = await authed('/api/criteria-definitions', {
+      method: 'POST',
+      headers: jsonHeaders,
+      body: JSON.stringify({ label: 'KRITERIA UJI', target_unit: 'count', sort_order: 99 }),
+    });
+    expect(created.status).toBe(201);
+    const newId = (await created.json() as any).criteria.id;
+    expect((await activeLabels()).some((c) => c.id === newId)).toBe(true);
+
+    // Label reservasi tidak bisa dibuat ulang maupun dihapus.
+    const reservedCreate = await authed('/api/criteria-definitions', {
+      method: 'POST',
+      headers: jsonHeaders,
+      body: JSON.stringify({ label: 'CALL COMPLIANCE', sort_order: 100 }),
+    });
+    expect(reservedCreate.status).toBe(409);
+    const reservedRow = (await activeLabels()).find((c) => c.label === 'CALL COMPLIANCE');
+    const reservedDelete = await authed(`/api/criteria-definitions/${reservedRow.id}`, {
+      method: 'DELETE',
+      headers: { 'x-csrf-token': csrf },
+    });
+    expect(reservedDelete.status).toBe(409);
+
+    // Hapus -> hilang dari daftar aktif, muncul di ?trash=1, lalu bisa dikembalikan.
+    const removed = await authed(`/api/criteria-definitions/${newId}`, {
+      method: 'DELETE',
+      headers: { 'x-csrf-token': csrf },
+    });
+    expect(removed.status).toBe(204);
+    expect((await activeLabels()).some((c) => c.id === newId)).toBe(false);
+    const trash = (await (await authed('/api/criteria-definitions?trash=1')).json() as any).criteria as any[];
+    expect(trash.some((c) => c.id === newId)).toBe(true);
+
+    const restored = await authed(`/api/criteria-definitions/${newId}`, {
+      method: 'PATCH',
+      headers: jsonHeaders,
+      body: JSON.stringify({ active: true }),
+    });
+    expect(restored.status).toBe(200);
+    expect((await activeLabels()).some((c) => c.id === newId)).toBe(true);
   });
 });

@@ -24,10 +24,11 @@ export function criteriaRoutes() {
       formats.sort((a, b) => String(a.name).localeCompare(String(b.name)) || String(a.version || '').localeCompare(String(b.version || '')));
       return { formats };
     })
-    .get('/api/criteria-definitions', async ({ authUser }) => {
+    .get('/api/criteria-definitions', async ({ authUser, query }) => {
       requireUser(authUser);
+      // ?trash=1 → kriteria yang dihapus (active=0), dipakai tab Kriteria Dokumen.
       const criteria = await db.select().from(criteriaDefinitions)
-        .where(eq(criteriaDefinitions.active, 1))
+        .where(eq(criteriaDefinitions.active, query?.trash === '1' ? 0 : 1))
         .orderBy(criteriaDefinitions.sortOrder, criteriaDefinitions.id);
       return { criteria };
     })
@@ -88,6 +89,11 @@ export function criteriaRoutes() {
       const id = Number(params.id);
       const current = await db.select().from(criteriaDefinitions).where(eq(criteriaDefinitions.id, id)).limit(1).then((r) => r[0]);
       if (!current) throw notFound('Criteria not found');
+      // Label khusus input minus/percent tidak boleh hilang: kalau dihapus, klien
+      // tidak bisa membuatnya ulang (POST juga menolak label reservasi).
+      if (RESERVED_LABELS.has(String(current.label).trim())) {
+        throw conflict('RESERVED_LABEL', 'Label khusus input insentif tidak bisa dihapus');
+      }
       await db.update(criteriaDefinitions).set({ active: 0 }).where(eq(criteriaDefinitions.id, id));
       await writeAudit(user.id, 'DELETE', 'criteria_definition', id, current, { ...current, active: 0 });
       set.status = 204;

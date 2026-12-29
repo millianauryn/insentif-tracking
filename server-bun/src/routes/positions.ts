@@ -1,5 +1,5 @@
 import { Elysia } from 'elysia';
-import { eq, sql } from 'drizzle-orm';
+import { eq, inArray, sql } from 'drizzle-orm';
 import { authDerive, requireRole, requireUser, clearCriteriaCache } from '../middleware.ts';
 import { badRequest, notFound } from '../http.ts';
 import { all, db } from '../db.ts';
@@ -94,10 +94,41 @@ export function positionsRoutes() {
         return id;
       });
 
+      // Jabatan SALES baru membersihkan catatan salesman tak dikenal yang cocok.
+      if (position_type === 'SALES') {
+        try {
+          const pname = String(name).trim().toUpperCase();
+          await db.execute(sql`DELETE FROM unknown_salesmen WHERE UPPER(TRIM(name)) = ${pname} OR UPPER(TRIM(SUBSTRING_INDEX(name, '-', -1))) = ${pname}`);
+        } catch { /* tabel mungkin belum ada di DB lama */ }
+      }
+
       const created = (await all(sql`${sql.raw(POSITION_SELECT)} WHERE p.id = ${positionId}`))[0];
       clearCriteriaCache(Number(user.id));
       set.status = 201;
       return { message: 'Position created', position: { ...created, branch_ids: branch_ids || [], criteria_ids: criteria_ids || [] } };
+    })
+    // Terapkan preset kriteria ke semua jabatan sejenis (tab Kriteria Dokumen).
+    // Menimpa pilihan kriteria lama tiap jabatan tipe itu dalam satu transaksi.
+    .post('/apply-criteria-preset', async ({ authUser, body }) => {
+      const user = requireRole(requireUser(authUser), 'superadmin');
+      const input = (body || {}) as any;
+      if (!VALID_TYPES.includes(input.position_type)) throw badRequest('Tipe posisi tidak valid');
+      validateArrayFields(input);
+      const type = String(input.position_type);
+      const rawIds: unknown[] = Array.isArray(input.criteria_ids) ? input.criteria_ids : [];
+      const ids = [...new Set(rawIds.map((v) => Number(v)))].filter((n) => Number.isFinite(n));
+      const targets = await db.select({ id: positions.id }).from(positions).where(eq(positions.positionType, type));
+      const targetIds = targets.map((t) => Number(t.id));
+      if (targetIds.length) {
+        await db.transaction(async (tx) => {
+          await tx.delete(positionCriteria).where(inArray(positionCriteria.positionId, targetIds));
+          if (ids.length) {
+            await tx.insert(positionCriteria).values(targetIds.flatMap((positionId) => ids.map((criteriaId) => ({ positionId, criteriaId }))));
+          }
+        });
+        clearCriteriaCache(Number(user.id));
+      }
+      return { message: 'Preset applied', updated: targetIds.length, criteria_ids: ids };
     })
     .patch('/:id', async ({ authUser, body, params }) => {
       const user = requireRole(requireUser(authUser), 'superadmin');

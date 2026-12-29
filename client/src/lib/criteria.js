@@ -1,7 +1,8 @@
 import { parseMoney } from './money';
 
 // Baris dengan aturan sendiri (tidak dihitung sebagai Gugur biasa).
-const OWN_RULE_LABELS = ['GOL YG GUGUR KURANG DARI 50%', 'CALL COMPLIANCE'];
+// Juga label reservasi di server: tidak bisa dihapus/dibuat ulang.
+export const OWN_RULE_LABELS = ['GOL YG GUGUR KURANG DARI 50%', 'CALL COMPLIANCE'];
 const normLabel = (value) => String(value || '').trim().toUpperCase();
 
 // Gugur: target > 0 dan pencapaian < 100% (semua kriteria, termasuk omzet Rp).

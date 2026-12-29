@@ -86,9 +86,10 @@ export async function downloadExcel(ids) {
     for (let i = 0; i < 90 && !done; i += 1) {
       await new Promise((r) => setTimeout(r, 800));
       const st = await fetch(buildUrl(`/api/documents/export-excel/jobs/${jobId}`), { credentials: 'include' });
+      if (!st.ok) throw new Error('Job export tidak ditemukan atau sudah kedaluwarsa. Mulai ekspor lagi.');
       const body = await st.json().catch(() => null);
       if (body?.status === 'done') done = true;
-      else if (body?.status === 'failed') throw new Error(body?.error?.message || 'Export gagal');
+      else if (body?.status === 'failed') throw new Error(typeof body.error === 'string' && body.error ? body.error : 'Export gagal');
     }
     if (!done) throw new Error('Export timeout, coba lagi beberapa saat lagi');
     res = await fetch(buildUrl(`/api/documents/export-excel/jobs/${jobId}/download`), { credentials: 'include' });
@@ -164,7 +165,7 @@ export async function importMasterWorkbook(file) {
 
 export function errMsg(error) {
   if (!error?.response) {
-    return 'Tidak dapat terhubung ke server. Pastikan API berjalan di port 3002.';
+    return 'Tidak dapat terhubung ke server. Periksa koneksi lalu coba lagi.';
   }
   if (error.response.status === 429) {
     return 'Terlalu banyak percobaan masuk, coba lagi 1 menit lagi.';
@@ -391,8 +392,24 @@ export function deletePosition(id) {
   return apiRequest(`/api/positions/${id}`, { method: 'DELETE' })
 }
 
+export function applyCriteriaPreset(input) {
+  return apiRequest('/api/positions/apply-criteria-preset', { method: 'POST', body: JSON.stringify(input) })
+}
+
 export function listCriteria() {
   return apiRequest('/api/criteria-definitions')
+}
+
+export function listTrashCriteria() {
+  return apiRequest('/api/criteria-definitions?trash=1')
+}
+
+export function deleteCriteria(id) {
+  return apiRequest(`/api/criteria-definitions/${id}`, { method: 'DELETE' })
+}
+
+export function createCriteria(input) {
+  return apiRequest('/api/criteria-definitions', { method: 'POST', body: JSON.stringify(input) })
 }
 
 export function updateCriteria(id, input) {
@@ -461,4 +478,12 @@ export function updateBranch(id, input) {
 
 export function deleteBranch(id) {
   return apiRequest(`/api/master-data/branches/${id}`, { method: 'DELETE' })
+}
+
+export function getUnknownSalesmen() {
+  return apiRequest('/api/master-data/unknown-salesmen')
+}
+
+export function deleteUnknownSalesman(id) {
+  return apiRequest(`/api/master-data/unknown-salesmen/${id}`, { method: 'DELETE' })
 }

@@ -105,8 +105,14 @@ export function documentsRoutes() {
         }
       }
       if (!validateGolonganRows(input.golongan_rows || [])) throw unprocessable('Invalid Golongan rows');
+      // Aturan input: salesman wajib ada sebagai jabatan SALES aktif di database.
+      let salesPositionId: number | null = null;
       if (!isSpv) {
-        const dup = await findDuplicateDoc(input.salesman, input.period, null, await resolveSalesmanPositionId(input.salesman));
+        salesPositionId = await resolveSalesmanPositionId(input.salesman);
+        if (!salesPositionId) {
+          throw unprocessable(`Salesman "${input.salesman || '-'}" tidak ada di database. Buat jabatan SALES untuk nama ini di Data Master terlebih dahulu.`);
+        }
+        const dup = await findDuplicateDoc(input.salesman, input.period, null, salesPositionId);
         if (dup) throw conflict('DUPLICATE_SALES_PERIOD', `Sales ${dup.salesman} sudah menerima insentif pada periode ${dup.period}`);
       }
 
@@ -116,7 +122,7 @@ export function documentsRoutes() {
         const spvRow = isSpv ? await rowX(tx, sql`SELECT name FROM positions WHERE id = ${Number(input.position_id)}`) : null;
         const info = await execX(tx, sql`
           INSERT INTO incentive_documents (owner_id, format_id, division_id, salesman, salesman_position_id, product, period, period_end, doc_kind, position_id, status, wilayah, insentif_total, kwitansi, divisi)
-          VALUES (${user.id}, ${input.format_id}, ${input.division_id || null}, ${isSpv ? (spvRow?.name ?? null) : (input.salesman || null)}, ${isSpv ? null : await resolveSalesmanPositionId(input.salesman)}, ${input.product || null}, ${input.period}, ${spvPeriodEnd}, ${isSpv ? 'spv' : 'sales'}, ${isSpv ? Number(input.position_id) : null}, ${isSpv ? 'Draft' : 'Final'}, ${input.wilayah || null}, ${encodeNumber(input.insentif_total)}, ${encodeKwitansi(input.kwitansi)}, ${input.divisi || null})
+          VALUES (${user.id}, ${input.format_id}, ${input.division_id || null}, ${isSpv ? (spvRow?.name ?? null) : (input.salesman || null)}, ${isSpv ? null : salesPositionId}, ${input.product || null}, ${input.period}, ${spvPeriodEnd}, ${isSpv ? 'spv' : 'sales'}, ${isSpv ? Number(input.position_id) : null}, ${isSpv ? 'Draft' : 'Final'}, ${input.wilayah || null}, ${encodeNumber(input.insentif_total)}, ${encodeKwitansi(input.kwitansi)}, ${input.divisi || null})
         `);
         const documentId = Number(info.insertId);
         if (!isSpv) {
@@ -251,6 +257,52 @@ export function documentsRoutes() {
       const spvPositionByName = new Map((await rows(sql`SELECT id, name FROM positions WHERE position_type = 'SPV' AND active = 1`)).map((p: any) => [String(p.name).trim().toUpperCase(), p]));
       const spvFormat = await row(sql`SELECT id FROM document_formats WHERE active = 1 AND UPPER(name) = 'SPV' LIMIT 1`);
       const spvFormatId = spvFormat ? Number(spvFormat.id) : formatId;
+      // Aturan input: salesman wajib ada sebagai jabatan SALES aktif (nama penuh
+      // berprefix, atau nama setelah '-' bila unik). Dimuat sekali per batch.
+      const salesIdsByUpperName = new Map<string, number[]>();
+      for (const p of await rows(sql`SELECT id, name FROM positions WHERE position_type = 'SALES' AND active = 1`)) {
+        const k = String(p.name).trim().toUpperCase();
+        if (!salesIdsByUpperName.has(k)) salesIdsByUpperName.set(k, []);
+        salesIdsByUpperName.get(k)!.push(Number(p.id));
+      }
+      const resolveSalesPositionId = (name: string | null | undefined): number | null => {
+        const full = String(name || '').trim().toUpperCase();
+        if (!full) return null;
+        let ids = salesIdsByUpperName.get(full);
+        if (!ids?.length) {
+          const dash = full.indexOf('-');
+          if (dash > 0) ids = salesIdsByUpperName.get(full.slice(dash + 1).trim());
+        }
+        return ids?.length === 1 ? ids[0] : null;
+      };
+      // Cabang per kota wilayah untuk melengkapi catatan salesman tak dikenal.
+      const branchesByCity = new Map<string, any[]>();
+      for (const b of await rows(sql`SELECT b.name, b.city, r.name AS region_name FROM branches b LEFT JOIN regions r ON r.id = b.region_id`)) {
+        const k = String(b.city || '').trim().toLowerCase();
+        if (!k) continue;
+        if (!branchesByCity.has(k)) branchesByCity.set(k, []);
+        branchesByCity.get(k)!.push(b);
+      }
+      const recordUnknownSalesman = async (sheet: any) => {
+        const fullName = String(sheet.salesman || '').trim();
+        if (!fullName) return;
+        const dash = fullName.indexOf('-');
+        const code = dash > 0 ? (fullName.slice(0, dash).trim().toUpperCase() || null) : null;
+        const personName = dash > 0 ? (fullName.slice(dash + 1).trim() || null) : fullName;
+        const cityKey = String(sheet.wilayah || '').trim().toLowerCase();
+        const matches = (cityKey && branchesByCity.get(cityKey)) || [];
+        const branch = matches.length === 1 ? matches[0] : null;
+        try {
+          await db.execute(sql`
+            INSERT INTO unknown_salesmen (name, code, person_name, wilayah, area_name, branch_name, uploaded_by)
+            VALUES (${fullName}, ${code}, ${personName}, ${sheet.wilayah || null}, ${branch ? branch.region_name : null}, ${branch ? branch.name : null}, ${(user as any).username || null})
+            ON DUPLICATE KEY UPDATE occurrences = occurrences + 1, last_seen_at = NOW(), uploaded_by = VALUES(uploaded_by), wilayah = VALUES(wilayah),
+              area_name = COALESCE(VALUES(area_name), area_name), branch_name = COALESCE(VALUES(branch_name), branch_name)
+          `);
+        } catch (e) {
+          console.warn('[import-excel] catat salesman tak dikenal gagal:', e);
+        }
+      };
 
       const report: Array<{
         sheet: string;
@@ -281,6 +333,21 @@ export function documentsRoutes() {
           spvPosition = spvPositionByName.get(String(sheet.spv_name || '').trim().toUpperCase()) || null;
           if (!spvPosition) {
             report.push({ sheet: sheet.sheet, action: 'failed', error: `Jabatan SPV "${sheet.spv_name || '-'}" tidak ditemukan di master jabatan` });
+            continue;
+          }
+          // Scope cabang ditegakkan sama seperti jalur manual (cegah import SPV di luar cabang).
+          const scopeMsg = await spvScopeError(user, spvPosition.id);
+          if (scopeMsg) {
+            report.push({ sheet: sheet.sheet, action: 'failed', error: scopeMsg });
+            continue;
+          }
+        }
+        let salesPositionId: number | null = null;
+        if (!isSpvSheet) {
+          salesPositionId = resolveSalesPositionId(sheet.salesman);
+          if (!salesPositionId) {
+            await recordUnknownSalesman(sheet);
+            report.push({ sheet: sheet.sheet, action: 'failed', error: `Salesman "${sheet.salesman || '-'}" tidak ada di database. Buat jabatan SALES untuk nama ini di Data Master terlebih dahulu.` });
             continue;
           }
         }
@@ -341,7 +408,7 @@ export function documentsRoutes() {
               oldSnapshot = { document: oldDoc, golongan_rows: oldGolongan, criteria_rows: oldCriteria };
               await execX(tx, sql`
                 UPDATE incentive_documents
-                SET format_id = ${sheetFormatId}, division_id = ${divisionId}, salesman = ${sheetSalesmanName}, product = ${sheet.product || null},
+                SET format_id = ${sheetFormatId}, division_id = ${divisionId}, salesman = ${sheetSalesmanName}, salesman_position_id = ${salesPositionId}, product = ${sheet.product || null},
                     period = ${period}, period_end = ${isSpvSheet ? period : null}, doc_kind = ${isSpvSheet ? 'spv' : 'sales'},
                     position_id = ${isSpvSheet ? Number(spvPosition.id) : null}, status = 'Final', wilayah = ${sheet.wilayah || null},
                     insentif_total = ${sheet.insentif_total == null ? null : sheet.insentif_total}, divisi = ${divisiText}, updated_at = NOW()
@@ -352,7 +419,7 @@ export function documentsRoutes() {
             } else {
               const info = await execX(tx, sql`
                 INSERT INTO incentive_documents (owner_id, format_id, division_id, salesman, salesman_position_id, product, period, period_end, doc_kind, position_id, status, wilayah, insentif_total, kwitansi, divisi)
-                VALUES (${user.id}, ${sheetFormatId}, ${divisionId}, ${sheetSalesmanName}, NULL, ${sheet.product || null}, ${period}, ${isSpvSheet ? period : null}, ${isSpvSheet ? 'spv' : 'sales'}, ${isSpvSheet ? Number(spvPosition.id) : null}, 'Final', ${sheet.wilayah || null}, ${sheet.insentif_total == null ? null : sheet.insentif_total}, NULL, ${divisiText})
+                VALUES (${user.id}, ${sheetFormatId}, ${divisionId}, ${sheetSalesmanName}, ${salesPositionId}, ${sheet.product || null}, ${period}, ${isSpvSheet ? period : null}, ${isSpvSheet ? 'spv' : 'sales'}, ${isSpvSheet ? Number(spvPosition.id) : null}, 'Final', ${sheet.wilayah || null}, ${sheet.insentif_total == null ? null : sheet.insentif_total}, NULL, ${divisiText})
               `);
               documentId = Number(info.insertId);
             }
@@ -400,7 +467,13 @@ export function documentsRoutes() {
           createdInBatch.set(batchKey, sheet.sheet);
           report.push({ sheet: sheet.sheet, action: existing ? 'overwritten' : 'created', id: savedId });
         } catch (err: any) {
-          report.push({ sheet: sheet.sheet, action: 'failed', error: isDupEntry(err) ? 'Dokumen periode ini sudah ada' : (err?.message || 'Gagal menyimpan') });
+          // Hanya pesan validasi yang disengaja yang diteruskan; error DB internal
+          // (berisi SQL/parameter) dicatat di server dan ditampilkan generik.
+          const safeMessages = ['Invalid Golongan rows', 'Invalid Golongan parent', 'Invalid period'];
+          const rawMessage = String(err?.message || '');
+          const shownError = isDupEntry(err) ? 'Dokumen periode ini sudah ada' : (safeMessages.includes(rawMessage) ? rawMessage : 'Gagal menyimpan sheet ini');
+          if (!isDupEntry(err) && !safeMessages.includes(rawMessage)) console.error(`[import-excel] sheet ${sheet.sheet} gagal:`, err);
+          report.push({ sheet: sheet.sheet, action: 'failed', error: shownError });
         }
       }
       return { report };
@@ -478,6 +551,13 @@ export function documentsRoutes() {
         const nextSalesman = input.salesman !== undefined ? input.salesman : document.salesman;
         const nextPeriod = input.period !== undefined ? input.period : document.period;
         if (document.doc_kind !== 'spv') {
+          // Nama salesman yang diubah wajib ada di database; nama lama yang sama
+          // (dokumen lawas) dibiarkan agar koreksi lain tetap bisa disimpan.
+          const salesmanChanged = input.salesman !== undefined
+            && String(input.salesman || '').trim().toLowerCase() !== String(document.salesman || '').trim().toLowerCase();
+          if (salesmanChanged && !(await resolveSalesmanPositionId(nextSalesman))) {
+            throw unprocessable(`Salesman "${nextSalesman || '-'}" tidak ada di database. Buat jabatan SALES untuk nama ini di Data Master terlebih dahulu.`);
+          }
           const dup = await findDuplicateDoc(nextSalesman, nextPeriod, document.id, await resolveSalesmanPositionId(nextSalesman));
           if (dup) throw conflict('DUPLICATE_SALES_PERIOD', `Sales ${dup.salesman} sudah menerima insentif pada periode ${dup.period}`);
         }

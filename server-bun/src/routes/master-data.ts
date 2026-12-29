@@ -1,9 +1,9 @@
 import { Elysia } from 'elysia';
-import { eq, inArray } from 'drizzle-orm';
+import { desc, eq, inArray } from 'drizzle-orm';
 import { authDerive, requireRole, requireUser, clearCriteriaCache } from '../middleware.ts';
 import { badRequest, conflict, notFound, unprocessable } from '../http.ts';
 import { db } from '../db.ts';
-import { branchDivisions, branchRegions, branches, brands, divisions, principals, regions } from '../schema.ts';
+import { branchDivisions, branchRegions, branches, brands, divisions, principals, regions, unknownSalesmen } from '../schema.ts';
 
 const MAX_NAME_LEN = 120;
 const MAX_CODE_LEN = 20;
@@ -371,5 +371,23 @@ export function masterDataRoutes() {
       await db.delete(branches).where(eq(branches.id, id));
       clearCriteriaCache(Number(user.id));
       return { message: 'Branch deleted' };
+    })
+    // Salesman dari file upload yang belum ada sebagai jabatan SALES (superadmin saja).
+    .get('/unknown-salesmen', async ({ authUser }) => {
+      requireRole(requireUser(authUser), 'superadmin');
+      const rowsFound = await db.select().from(unknownSalesmen).orderBy(desc(unknownSalesmen.lastSeenAt));
+      const unknown_salesmen = rowsFound.map((r) => ({
+        id: r.id, name: r.name, code: r.code, person_name: r.personName, wilayah: r.wilayah,
+        area_name: r.areaName, branch_name: r.branchName, occurrences: r.occurrences,
+        uploaded_by: r.uploadedBy, first_seen_at: r.firstSeenAt, last_seen_at: r.lastSeenAt,
+      }));
+      return { unknown_salesmen };
+    })
+    .delete('/unknown-salesmen/:id', async ({ authUser, params }) => {
+      requireRole(requireUser(authUser), 'superadmin');
+      const id = Number(params.id);
+      if (!await db.select({ id: unknownSalesmen.id }).from(unknownSalesmen).where(eq(unknownSalesmen.id, id)).limit(1).then((r) => r[0])) throw notFound('Data salesman tak dikenal tidak ditemukan.');
+      await db.delete(unknownSalesmen).where(eq(unknownSalesmen.id, id));
+      return { message: 'Deleted' };
     });
 }

@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { Button } from '../components/ui/button';
 import { fmtMoney0 } from '../lib/format';
 
@@ -28,6 +29,32 @@ export default function SheetPickerModal({
   importReport, overwriteSheets, toggleOverwrite, importing,
   handleImportSelected, handleOverwriteAll, onImportSheets,
 }) {
+  const modalRef = useRef(null);
+  // Focus trap: Tab berputar di dalam dialog; fokus awal ke elemen pertama,
+  // dikembalikan ke pemicu saat dialog ditutup.
+  useEffect(() => {
+    if (!open || !modalRef.current) return undefined;
+    const modal = modalRef.current;
+    const previouslyFocused = document.activeElement;
+    const focusables = () => [...modal.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabIndex]:not([tabIndex="-1"])')]
+      .filter((el) => el.offsetParent !== null || el === document.activeElement);
+    const first = focusables()[0];
+    if (first) first.focus();
+    const onKey = (e) => {
+      if (e.key !== 'Tab') return;
+      const items = focusables();
+      if (!items.length) return;
+      const firstEl = items[0];
+      const lastEl = items[items.length - 1];
+      if (e.shiftKey && document.activeElement === firstEl) { e.preventDefault(); lastEl.focus(); }
+      else if (!e.shiftKey && document.activeElement === lastEl) { e.preventDefault(); firstEl.focus(); }
+    };
+    modal.addEventListener('keydown', onKey);
+    return () => {
+      modal.removeEventListener('keydown', onKey);
+      if (previouslyFocused && typeof previouslyFocused.focus === 'function') previouslyFocused.focus();
+    };
+  }, [open]);
   if (!open) return null;
   return (
           <div
@@ -38,6 +65,7 @@ export default function SheetPickerModal({
             aria-label="Pilih sheet Excel"
           >
             <div
+              ref={modalRef}
               className="flex max-h-[90vh] w-full max-w-[1400px] flex-col overflow-hidden rounded-2xl bg-white shadow-xl"
               onClick={(e) => e.stopPropagation()}
             >

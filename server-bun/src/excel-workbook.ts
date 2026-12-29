@@ -4,7 +4,7 @@
 // best-effort (direktori WORKBOOK_CACHE_DIR atau tmp sistem).
 import ExcelJS from 'exceljs';
 import { createHash } from 'node:crypto';
-import { readFile, writeFile, mkdir, rename } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, rename, readdir, stat, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ApiError, badRequest } from './http.ts';
@@ -15,6 +15,34 @@ const MAX_MEMORY_WORKBOOKS = 2;
 const CACHE_DIR = process.env.WORKBOOK_CACHE_DIR || join(tmpdir(), 'insetive-workbook-cache');
 
 const memoryCache = new Map<string, { workbook: ExcelJS.Workbook; expires: number }>();
+const DISK_CACHE_MAX_FILES = 20;
+const DISK_CACHE_MAX_BYTES = 200 * 1024 * 1024;
+
+// Batasi ukuran cache disk: simpan berkas terbaru, hapus sisanya (best-effort).
+async function pruneDiskCache(): Promise<void> {
+  try {
+    const names = (await readdir(CACHE_DIR)).filter((n) => n.endsWith('.xlsx'));
+    const items: Array<{ name: string; size: number; mtime: number }> = [];
+    for (const name of names) {
+      try {
+        const st = await stat(join(CACHE_DIR, name));
+        items.push({ name, size: st.size, mtime: st.mtimeMs });
+      } catch { /* abaikan berkas hilang */ }
+    }
+    items.sort((a, b) => b.mtime - a.mtime);
+    let total = 0;
+    const keep = new Set<string>();
+    for (const item of items) {
+      if (keep.size < DISK_CACHE_MAX_FILES && total + item.size <= DISK_CACHE_MAX_BYTES) {
+        keep.add(item.name);
+        total += item.size;
+      }
+    }
+    for (const item of items) {
+      if (!keep.has(item.name)) await unlink(join(CACHE_DIR, item.name)).catch(() => {});
+    }
+  } catch { /* best-effort */ }
+}
 
 async function parseWorkbook(bytes: Uint8Array): Promise<ExcelJS.Workbook> {
   const workbook = new ExcelJS.Workbook();
@@ -60,6 +88,7 @@ export async function loadWorkbook(buffer: ArrayBuffer): Promise<ExcelJS.Workboo
     const tmp = `${diskPath}.tmp-${process.pid}`;
     await writeFile(tmp, bytes);
     await rename(tmp, diskPath);
+    await pruneDiskCache();
   } catch { /* disk penuh/izin: cache memori tetap jalan */ }
   remember(key, workbook);
   return workbook;

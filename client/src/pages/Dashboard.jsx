@@ -4,7 +4,7 @@ import { Plus, Minus, Search, ChevronDown, RotateCcw } from 'lucide-react';
 import { Button, buttonVariants } from '../components/ui/button';
 import ComboSelect from '../components/ComboSelect';
 import { cn } from 'cn';
-import { getCriteriaSummary, listDocuments } from '../api';
+import { errMsg, getCriteriaSummary, listDocuments } from '../api';
 import { branchRegionIds, cityOf } from '../lib/orgTree';
 import { docMatchesYear } from '../lib/docFilters';
 import { apiMonthsInRange } from '../lib/period';
@@ -12,8 +12,7 @@ import { fmtNum, fmtMoney0 } from '../lib/format';
 
 import { divisiColor } from '../lib/divisiColor';
 import { canCreateDocument } from '../access';
-
-const parseMoney = (v) => { if (!v && v !== 0) return null; const n = Number(v); return Number.isFinite(n) ? n : null; };
+import { parseMoney } from '../lib/money';
 const isFinal = (s) => String(s || '').toLowerCase() === 'final';
 const isDraft = (s) => String(s || '').toLowerCase() === 'draft';
 // 0 = SPV, 1 = Sales: dipakai untuk urutan matriks (SPV selalu di atas).
@@ -120,11 +119,12 @@ export default function Dashboard({ documents = [], user, positions = [], master
   }, [docs]);
 
   // Muat daftar dokumen sekali saat halaman dibuka (list hanya berisi header).
+  const [loadError, setLoadError] = useState('');
   useEffect(() => {
     let alive = true;
     listDocuments()
-      .then((res) => { if (alive) setDocs(res.documents || []); })
-      .catch(() => {});
+      .then((res) => { if (alive) { setDocs(res.documents || []); setLoadError(''); } })
+      .catch((err) => { if (alive) setLoadError(errMsg(err)); });
     return () => { alive = false; };
   }, []);
 
@@ -204,7 +204,7 @@ export default function Dashboard({ documents = [], user, positions = [], master
           return next;
         });
       })
-      .catch(() => {});
+      .catch((err) => { if (alive) setLoadError(`Rincian kriteria gagal dimuat: ${errMsg(err)}`); });
     return () => { alive = false; };
   }, [filteredDocs, expandedPeople]);
 
@@ -340,6 +340,8 @@ export default function Dashboard({ documents = [], user, positions = [], master
           )}
         </div>
       </div>
+
+      {loadError && <p className="form-error mb-3" role="alert">Gagal memuat data: {loadError}</p>}
 
       <article className="card">
         {/* Filter berjenjang + pencarian */}

@@ -1,6 +1,6 @@
 CREATE TABLE `audit_logs` (
 	`id` int AUTO_INCREMENT NOT NULL,
-	`actor_id` int NOT NULL,
+	`actor_id` int NULL,
 	`action` varchar(20) NOT NULL,
 	`entity_type` varchar(40) NOT NULL,
 	`entity_id` int NOT NULL,
@@ -215,7 +215,7 @@ CREATE TABLE `users` (
 	CONSTRAINT `idx_users_username` UNIQUE(`username`)
 );
 --> statement-breakpoint
-ALTER TABLE `audit_logs` ADD CONSTRAINT `audit_logs_actor_id_users_id_fk` FOREIGN KEY (`actor_id`) REFERENCES `users`(`id`) ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE `audit_logs` ADD CONSTRAINT `audit_logs_actor_id_users_id_fk` FOREIGN KEY (`actor_id`) REFERENCES `users`(`id`) ON DELETE SET NULL ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE `branch_divisions` ADD CONSTRAINT `branch_divisions_branch_id_branches_id_fk` FOREIGN KEY (`branch_id`) REFERENCES `branches`(`id`) ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE `branch_divisions` ADD CONSTRAINT `branch_divisions_division_id_divisions_id_fk` FOREIGN KEY (`division_id`) REFERENCES `divisions`(`id`) ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE `branch_regions` ADD CONSTRAINT `branch_regions_branch_id_branches_id_fk` FOREIGN KEY (`branch_id`) REFERENCES `branches`(`id`) ON DELETE cascade ON UPDATE no action;--> statement-breakpoint

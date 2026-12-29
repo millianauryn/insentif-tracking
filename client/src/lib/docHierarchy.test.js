@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { docMatchesScope, docMatchesPeriodeRange, sortDocsByHierarchy } from './docHierarchy';
+import { docMatchesScope, docMatchesPeriodeRange, salesDisplay, sortDocsByHierarchy } from './docHierarchy';
 
 const positions = [
   { id: 1, name: 'BM1', position_type: 'BM', parent_position_id: null, branch_id: 1 },
@@ -61,5 +61,27 @@ describe('sortDocsByHierarchy', () => {
     const rows = [doc('Orphan', null), doc('SAL1', 4), doc('BM1', 1)];
     expect(sortDocsByHierarchy(rows, positions, names).map((d) => d.salesman))
       .toEqual(['BM1', 'SAL1', 'Orphan']);
+  });
+});
+
+describe('salesDisplay', () => {
+  const posByName = (list) => new Map(list.map((p) => [p.name, p]));
+
+  it('nama mengikuti jabatan master; prefix perusahaan menjadi kode terpisah', () => {
+    const pos = [{ id: 9, name: 'PBJ-NAFISAH', position_type: 'SALES', sales_code: 'SLS001' }];
+    expect(salesDisplay({ salesman: 'PBJ-NAFISAH' }, pos, posByName(pos)))
+      .toEqual({ code: 'SLS001', name: 'NAFISAH' });
+  });
+
+  it('jabatan tanpa prefix: kode diambil dari prefix nama dokumen', () => {
+    const pos = [{ id: 9, name: 'NAFISAH', position_type: 'SALES', sales_code: null }];
+    expect(salesDisplay({ salesman: 'PBJ-NAFISAH' }, pos, posByName(pos)))
+      .toEqual({ code: 'PBJ', name: 'NAFISAH' });
+  });
+
+  it('tanpa jabatan: prefix dari nama dokumen tetap dipisah', () => {
+    expect(salesDisplay({ salesman: 'LIJ-BUDI' })).toEqual({ code: 'LIJ', name: 'BUDI' });
+    expect(salesDisplay({ salesman: 'SPV DUMMY' })).toEqual({ code: '-', name: 'SPV DUMMY' });
+    expect(salesDisplay({})).toEqual({ code: '-', name: '-' });
   });
 });

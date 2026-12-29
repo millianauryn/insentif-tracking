@@ -17,7 +17,7 @@ Sumber kebenaran skema: `server-bun/src/schema.ts` (Drizzle → MariaDB). Dokume
 | `branch_regions` | PK (branch, region) | Cabang boleh melayani banyak region |
 | `positions` | `name`, `sales_code`, `position_type` (BM/SPV/SALES), `parent_position_id` (pohon), `branch_id`, `active` | Jabatan orang |
 | `position_branches` | PK (position, branch) | Jabatan bertugas di cabang mana saja |
-| `position_criteria` | PK (position, criteria) | Kriteria yang berlaku untuk jabatan (filter kriteria per user) |
+| `position_criteria` | PK (position, criteria) | Kriteria yang berlaku untuk jabatan (filter kriteria per user). Preset awal per tipe (`CRITERIA_BY_POSITION_TYPE`): BM = TOTAL OMZET + GOLONGAN PRODUK + CALL COMPLIANCE; SPV = tanpa CALL COMPLIANCE; SALES = ketujuh kriteria. Jabatan lama tanpa kriteria di-seed sekali saat startup; pilihan manual tidak ditimpa |
 
 ### Pengguna & akses
 
@@ -28,6 +28,7 @@ Sumber kebenaran skema: `server-bun/src/schema.ts` (Drizzle → MariaDB). Dokume
 | `sessions` | `token_hash` unik, `user_id`, `expires_at` | Token asli hanya di cookie |
 | `role_page_access` | PK (role, page_key), `allowed` | Matriks RBAC halaman; tanpa baris = ditolak (fail-closed) |
 | `login_logs` | `user_id` nullable, `username`, `ip`, `success` | Setiap percobaan login tercatat |
+| `unknown_salesmen` | `name` unik, `code`, `person_name`, `wilayah`, `area_name`, `branch_name`, `occurrences`, `uploaded_by`, `last_seen_at` | Salesman dari file upload yang belum ada jabatannya; hanya superadmin; terhapus otomatis saat jabatan SALES cocok dibuat |
 
 ### Dokumen insentif (inti)
 
@@ -43,7 +44,7 @@ Sumber kebenaran skema: `server-bun/src/schema.ts` (Drizzle → MariaDB). Dokume
 
 | Tabel | Isi kunci | Catatan |
 |---|---|---|
-| `audit_logs` | `actor_id`, `action` (CREATE/UPDATE/FINALIZE/DELETE), `entity_type`, `entity_id`, `old_value`, `new_value` (JSON), `created_at` | Index (entity_type, entity_id, created_at); arsip lama ke `audit_logs_archive` (dibuat script `archive-audit.ts`, struktur sama) |
+| `audit_logs` | `actor_id` (**nullable**: `ON DELETE SET NULL`, jadi hapus akun tidak menghapus jejak audit, hanya aktornya dikosongkan), `action` (CREATE/UPDATE/FINALIZE/DELETE), `entity_type`, `entity_id`, `old_value`, `new_value` (JSON), `created_at` | Index (entity_type, entity_id, created_at); arsip lama ke `audit_logs_archive` (dibuat script `archive-audit.ts`, struktur sama) |
 
 ## Siklus hidup dokumen
 
@@ -51,6 +52,24 @@ Sumber kebenaran skema: `server-bun/src/schema.ts` (Drizzle → MariaDB). Dokume
 2. `PATCH` hanya mengubah isi; status tidak berubah. `POST /:id/finalize` menolak dokumen yang sudah Final (409).
 3. Import Excel mempertahankan `id` dan pemilik dokumen lama saat menimpa; isi diganti utuh dalam satu transaksi dan snapshot lama ditulis ke `audit_logs.old_value`.
 4. Penghapusan dokumen menghapus baris anak (cascade) dan tercatat di audit.
+
+## Aturan salesman terdaftar (input wajib ada di database)
+
+Dokumen sales **hanya dapat dibuat** bila nama salesman cocok dengan jabatan `SALES` aktif di master `positions` — satu-satunya sumber kebenaran "siapa sales yang sah". Aturan ini ditegakkan server di semua jalur input:
+
+| Jalur | Bila salesman tidak ada di database |
+|---|---|
+| Input manual (`POST /api/documents`) | Ditolak **422** dengan pesan nama yang hilang |
+| Ubah nama salesman (`PATCH`) | Ditolak 422 (nama yang tidak berubah tidak dievaluasi ulang — dokumen lawas tetap bisa dikoreksi) |
+| Import Excel (per sheet sales) | Sheet itu dilaporkan `failed` dengan alasan yang sama; sheet lain tetap jalan |
+
+Pencocokan nama: persis (termasuk prefix perusahaan, mis. jabatan `PBJ-NAFISAH`), atau nama setelah strip pertama bila unik (jabatan `NAFISAH` untuk salesman `PBJ-NAFISAH`). Nama ambigu (lebih dari satu jabatan cocok) dianggap tidak ditemukan. Dokumen yang lolos menyimpan `salesman_position_id` — inilah yang dipakai agregasi SPV dan cakupan cabang, bukan lagi pencocokan nama bebas.
+
+Dokumen yang sudah tersimpan sebelum aturan ini berlaku tidak diubah dan tetap tampil di Analisa; aturan hanya mengikat input baru.
+
+Tampilan di Analisa Dokumen mengikuti Master Data: nama yang ditampilkan adalah nama orang dari jabatannya (tanpa prefix perusahaan menempel di nama), sedangkan prefix/`sales_code` jabatan tampil terpisah sebagai **kode sales** (`salesDisplay` di `lib/docHierarchy.js`).
+
+Bila sheet sales pada import Excel gagal karena nama belum terdaftar, nama itu dicatat ke `unknown_salesmen` (nama penuh, kode prefix, nama orang, wilayah dari sheet, area+cabang turunan dari pencocokan kota cabang) beserta pengunggah dan jumlah kemunculan. Daftar ini **hanya terlihat superadmin** (panel "Salesman Belum Terdaftar" di Master Data, API `/api/master-data/unknown-salesmen` khusus superadmin) dan barisnya terhapus otomatis begitu jabatan SALES yang cocok dibuat.
 
 ## Jenis baris golongan
 

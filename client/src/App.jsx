@@ -8,6 +8,7 @@ import { listUsers, listCriteria, listDocumentFormats, listDocuments, listMaster
 import { toApiPeriod, fromApiPeriod, currentPeriodLabel } from './lib/period';
 import { canManageAdmin, firstDocumentPage, firstOpenPage } from './access';
 import NoAccess from './components/NoAccess';
+import ErrorBoundary from './components/ErrorBoundary';
 import { useDocumentState, defaultCriteriaRows } from './hooks/useDocumentState';
 import { useMasterDataState } from './hooks/useMasterDataState';
 import './App.css';
@@ -49,6 +50,7 @@ function App() {
   const { user, loading: authLoading, logout } = useAuth();
   const toast = useToast();
   const navigate = useNavigate();
+  const location = useLocation();
 
   // --- Document state from hook ---
   const {
@@ -78,9 +80,9 @@ function App() {
     let cancelled = false;
     listDocuments()
       .then(({ documents: next }) => { if (!cancelled && next) setDocuments(next); })
-      .catch(() => {});
+      .catch((err) => { if (!cancelled) toast('error', errMsg(err)); });
     return () => { cancelled = true; };
-  }, [user, setDocuments]);
+  }, [user, setDocuments, toast]);
 
   // --- Master data state from hook ---
   const {
@@ -402,6 +404,7 @@ function App() {
   if (authLoading) return <div role="status">Memuat sesi...</div>;
 
   return (
+    <ErrorBoundary key={location.pathname}>
     <Routes>
       <Route path="/login" element={<Login />} />
       <Route path="/" element={<Navigate to="/dashboard" replace />} />
@@ -517,6 +520,7 @@ function App() {
         ) : <Navigate to="/login" replace={true} />}
       />
     </Routes>
+    </ErrorBoundary>
   );
 }
 

@@ -11,9 +11,11 @@ import {
   createRegion, updateRegion, deleteRegion,
   createBranch, updateBranch, deleteBranch,
   createUser, updateUser, deleteUser, updateCriteria,
-  listPositions, createPosition, updatePosition, deletePosition, listCriteria,
+  listPositions, createPosition, updatePosition, deletePosition, listCriteria, applyCriteriaPreset,
+  deleteCriteria, listTrashCriteria, createCriteria,
   getPageAccess, setPageAccess,
   downloadMasterTemplate, importMasterWorkbook, errMsg,
+  getUnknownSalesmen, deleteUnknownSalesman,
 } from '../api';
 import Icon from '../components/Icon';
 import Avatar from '../components/Avatar';
@@ -21,11 +23,15 @@ import PickerChips from '../components/PickerChips';
 import ComboSelect from '../components/ComboSelect';
 import { PageAccessMatrix } from './PageAccessMatrix';
 import { PositionRow, InlinePrincipalForm } from './PositionRow';
+import { AccessSection, CriteriaSection } from './MasterSections';
+import { UsersSection, AVATAR_COLORS } from './MasterUsersSection';
 export { PositionRow } from './PositionRow';
 import { useAuth } from '../context/AuthContext';
 import { useConfirm } from '../components/Confirm';
+import { useToast } from '../components/Toast';
 import { parentOptionsFor, isPositionActive, nextPositionActive, isBMFromName, getSPVName } from '../lib/positionFilters';
 import { DIVISI_COLORS } from '../lib/divisiColor';
+import { presetCriteriaIds } from '../lib/criteriaPresets';
 
 // Akibat hapus per jenis — cascade ada di schema.sql, disebut eksplisit di dialog
 // supaya tidak ada data ikut hilang diam-diam.
@@ -40,8 +46,6 @@ const DELETE_CONSEQUENCE = {
 const EMPTY_MASTER = { divisions: [], principals: [], brands: [], regions: [], branches: [] };
 
 // Pilihan icon akun (superadmin pilih saat buat/edit akun): emoji; kosong → inisial nama
-const AVATAR_EMOJIS = ['😀', '😎', '🤠', '🥳', '😇', '🐱', '🐰', '🦊', '🐻', '🐼', '🐸', '🦁', '🐯', '🐮', '🐵', '🐶', '🦉', '🦄', '🐙', '🦋', '🌸', '⭐', '🔥', '💚'];
-const AVATAR_COLORS = ['#5C786C', '#0C5848', '#7EA796', '#E11D48', '#F59E0B', '#3B82F6', '#8B5CF6', '#111827'];
 
 
 export default function Master({ data, onRefresh, user }) {
@@ -90,6 +94,8 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
 
   // Jabatan User tab state
   const [positions, setPositions] = useState([]);
+  const [applyingType, setApplyingType] = useState('');
+  const [trashCriteria, setTrashCriteria] = useState([]);
   const [posForm, setPosForm] = useState(null); // null = closed, { _isNew, id, name, position_type, join_date, parent_position_id, branch_ids, criteria_ids }
   const [posError, setPosError] = useState('');
   const [posBusy, setPosBusy] = useState(false);
@@ -99,6 +105,24 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
   const [pageAccessData, setPageAccessData] = useState(null);
   const [pageAccessError, setPageAccessError] = useState('');
   const [pageAccessSaving, setPageAccessSaving] = useState(null);
+  const toast = useToast();
+  const [unknownSalesmen, setUnknownSalesmen] = useState([]);
+  useEffect(() => {
+    getUnknownSalesmen()
+      .then((res) => setUnknownSalesmen(res.unknown_salesmen || []))
+      .catch(() => {});
+  }, []);
+  const copyUnknownName = async (name) => {
+    try { await navigator.clipboard.writeText(name); toast('success', `Nama disalin: ${name}`); }
+    catch { toast('error', 'Gagal menyalin nama'); }
+  };
+  const removeUnknown = async (id) => {
+    try {
+      await deleteUnknownSalesman(id);
+      setUnknownSalesmen((prev) => prev.filter((u) => u.id !== id));
+      toast('success', 'Dihapus dari daftar');
+    } catch (err) { toast('error', errMsg(err)); }
+  };
 
   // Refresh master data when page mounts.
   useEffect(() => {
@@ -107,12 +131,24 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
 
   const masterData = data?.masterData || EMPTY_MASTER;
 
+  // Kriteria aktif + sampah dimuat ulang bersama supaya tab, preset, dan daftar
+  // selalu memakai data yang sama.
+  const reloadCriteria = useCallback(async () => {
+    try {
+      const [active, deleted] = await Promise.all([listCriteria(), listTrashCriteria()]);
+      setCriteria(active.criteria || []);
+      setTrashCriteria(deleted.criteria || []);
+    } catch {
+      setCriteria([]);
+      setTrashCriteria([]);
+    }
+  }, []);
+
   // Load positions + criteria once on mount (dipakai hitungan tab dan form jabatan/akun)
   useEffect(() => {
-    Promise.all([listPositions(), listCriteria()])
-      .then(([r, c]) => { setPositions(r.positions || []); setCriteria(c.criteria || []); })
-      .catch(() => { setPositions([]); setCriteria([]); });
-  }, []);
+    listPositions().then((r) => setPositions(r.positions || [])).catch(() => setPositions([]));
+    reloadCriteria();
+  }, [reloadCriteria]);
 
   // Akses Halaman: muat sekali saat tab dibuka, lalu simpan per sel.
   const loadPageAccess = useCallback(async () => {
@@ -361,13 +397,82 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
     }
   };
 
+  // Tab Kriteria Dokumen: ganti kriteria semua jabatan sejenis sekaligus.
+  const applyCriteriaPresetToType = async (type, criteriaIds) => {
+    const count = positions.filter((p) => p.position_type === type).length;
+    const ok = await confirm({
+      title: `Terapkan kriteria ${type}?`,
+      message: `${criteriaIds.length} kriteria dipasang ke ${count} jabatan tipe ${type}.\n\nKriteria lama tiap jabatan tipe ini akan diganti.`,
+      confirmLabel: 'Terapkan',
+      cancelLabel: 'Batal',
+      tone: 'danger',
+    });
+    if (!ok) return false;
+    setApplyingType(type);
+    try {
+      const result = await applyCriteriaPreset({ position_type: type, criteria_ids: criteriaIds });
+      const refreshed = await listPositions();
+      setPositions(refreshed.positions || []);
+      toast('success', `Preset ${type} diterapkan ke ${result.updated} jabatan`);
+      return true;
+    } catch (err) {
+      toast('error', errMsg(err));
+      return false;
+    } finally {
+      setApplyingType('');
+    }
+  };
+
+  // Kriteria dipindahkan ke sampah (soft delete): Draft lama tetap utuh.
+  const deleteCriteriaItem = async (criterion) => {
+    const ok = await confirm({
+      title: `Hapus kriteria ${criterion.label}?`,
+      message: 'Kriteria dipindahkan ke sampah dan tidak lagi muncul di form insentif.\n\nDraft lama tetap utuh. Bisa dikembalikan dari bagian Sampah di bawah.',
+      confirmLabel: 'Hapus',
+      cancelLabel: 'Batal',
+      tone: 'danger',
+    });
+    if (!ok) return;
+    try {
+      await deleteCriteria(criterion.id);
+      await Promise.all([onRefresh(), reloadCriteria()]);
+      toast('success', `${criterion.label} dipindahkan ke sampah`);
+    } catch (err) {
+      toast('error', errMsg(err));
+    }
+  };
+
+  const restoreCriteriaItem = async (criterion) => {
+    try {
+      await updateCriteria(criterion.id, { active: true });
+      await Promise.all([onRefresh(), reloadCriteria()]);
+      toast('success', `${criterion.label} dikembalikan`);
+    } catch (err) {
+      toast('error', errMsg(err));
+    }
+  };
+
+  // Kriteria baru masuk di urutan paling bawah supaya tidak menggeser yang ada.
+  const addCriteriaItem = async ({ label, target_unit }) => {
+    try {
+      const nextSort = criteria.reduce((max, c) => Math.max(max, Number(c.sort_order) || 0), 0) + 1;
+      await createCriteria({ label, target_unit: target_unit || null, sort_order: nextSort });
+      await Promise.all([onRefresh(), reloadCriteria()]);
+      toast('success', `${label} ditambahkan`);
+      return true;
+    } catch (err) {
+      toast('error', errMsg(err));
+      return false;
+    }
+  };
+
   // ---------- Jabatan User (positions) ----------
   const openPosForm = (item = null) => {
     setPosError('');
     if (item) {
       setPosForm({ _isNew: false, id: item.id, name: item.name, sales_code: item.sales_code || '', position_type: item.position_type, join_date: item.join_date || '', parent_position_id: item.parent_position_id || '', branch_ids: item.branch_ids || [], criteria_ids: item.criteria_ids || [] });
     } else {
-      setPosForm({ _isNew: true, name: '', sales_code: '', position_type: 'BM', join_date: '', parent_position_id: '', branch_ids: [], criteria_ids: [] });
+      setPosForm({ _isNew: true, name: '', sales_code: '', position_type: 'BM', join_date: '', parent_position_id: '', branch_ids: [], criteria_ids: presetCriteriaIds('BM', criteria) });
     }
   };
 
@@ -813,128 +918,6 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
   };
 
   // ---------- Akun section ----------
-  const renderUserSection = () => (
-    <>
-      <section className="content-card info-card">
-        <div className="section-heading heading-with-action">
-          <div>
-            <h2>Akun</h2>
-            <p>Daftar akun aktif dan nonaktif.</p>
-          </div>
-          {!editingUser && !createUserOpen && (
-            <div className="flex flex-wrap items-center gap-2">
-              <input type="text" className="input flex-1 min-w-[200px]" placeholder="Cari username, role…" value={masterSearch} onChange={(e) => { setMasterSearch(e.target.value); setMasterPage(1); }} />
-              <Button onClick={() => setCreateUserOpen(true)}>Tambah Akun</Button>
-            </div>
-          )}
-        </div>
-        {(createUserOpen || editingUser) && (
-          <div className="modal-overlay" onClick={cancelEdit}>
-            <div className="modal-content modal-wide" onClick={(e) => e.stopPropagation()}>
-              <div className="modal-header">
-                <h3>{editingUser ? 'Edit Akun' : 'Tambah Akun'}</h3>
-                <button className="icon-button" onClick={cancelEdit} aria-label="Tutup"><Icon size={18}><path d="M18 6L6 18M6 6l12 12"/></Icon></button>
-              </div>
-              <form className="form-grid" onSubmit={submitUser}>
-                <label>Username<input ref={usernameRef} value={form.username} onChange={(event) => setForm({ ...form, username: event.target.value })} pattern="[a-z ]*" title="Username harus huruf kecil" required /></label>
-                <label>Password<input type="password" minLength={editingUser ? undefined : 6} value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} placeholder={editingUser ? 'Biarkan kosong jika tidak diubah' : undefined} required={!editingUser} /></label>
-                <label>Role *
-                  <ComboSelect
-                    displayValue={{ officer: 'Officer', observer: 'Observer', superadmin: 'Super Admin' }[form.role] || ''}
-                    value={{ officer: 'Officer', observer: 'Observer', superadmin: 'Super Admin' }[form.role] || ''}
-                    options={[
-                      { value: 'Officer', data: { role: 'officer' } },
-                      { value: 'Observer', data: { role: 'observer' } },
-                      { value: 'Super Admin', data: { role: 'superadmin' } },
-                    ]}
-                    onChange={(_n, _p, opt) => setForm({ ...form, role: opt?.data?.role || 'officer' })}
-                    placeholder="Pilih role"
-                  />
-                </label>
-
-                {/* Branch multi-select (searchable) */}
-                <div className="col-span-2">
-                  <PickerChips
-                    label="Cabang yang diurus"
-                    hint={form.role === 'officer' ? '(minimal 1)' : ''}
-                    required={form.role === 'officer'}
-                    variant="inline"
-                    searchPlaceholder="Cari cabang... (mis. Banjarmasin, Kapuas)"
-                    items={branchItems}
-                    selected={form.branch_ids}
-                    onChange={(ids) => setForm({ ...form, branch_ids: ids })}
-                  />
-                  {form.role === 'officer' && form.branch_ids.length === 0 && (
-                    <p className="text-[12px] text-rose-600 mt-1 font-semibold">Wajib pilih minimal satu cabang untuk Officer.</p>
-                  )}
-                </div>
-
-                {/* Icon akun: superadmin pilih emoji + warna; kosong → inisial nama */}
-                <div className="col-span-2">
-                  <span className="text-[11.5px] font-semibold">Icon Akun</span>
-                  <div className="flex flex-wrap items-center gap-1 mt-1" role="group" aria-label="Pilih emoji">
-                    {AVATAR_EMOJIS.map((emoji) => (
-                      <button
-                        key={emoji}
-                        type="button"
-                        aria-label={`Icon ${emoji}`}
-                        aria-pressed={form.avatar_key === emoji}
-                        onClick={() => setForm({ ...form, avatar_key: form.avatar_key === emoji ? '' : emoji })}
-                        className={`h-7 w-7 rounded-full text-[13px] leading-none border transition ${form.avatar_key === emoji ? 'border-ink-900 ring-2 ring-ink-900/30' : 'border-black/10 hover:border-ink-400'}`}
-                        style={{ background: form.avatar_color || AVATAR_COLORS[0] }}
-                      >{emoji}</button>
-                    ))}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1 mt-1.5">
-                    {AVATAR_COLORS.map((color) => (
-                      <button
-                        key={color}
-                        type="button"
-                        aria-label={`Warna ${color}`}
-                        aria-pressed={(form.avatar_color || AVATAR_COLORS[0]) === color}
-                        onClick={() => setForm({ ...form, avatar_color: color })}
-                        className={`h-5 w-5 rounded-full border-2 ${(form.avatar_color || AVATAR_COLORS[0]) === color ? 'border-ink-900' : 'border-white'}`}
-                        style={{ background: color, boxShadow: '0 0 0 1px var(--line, #e5e7eb)' }}
-                      />
-                    ))}
-                  </div>
-                  <p className="text-[11.5px] text-ink-400 mt-1">Tanpa emoji → tampil inisial nama otomatis (mis. "admin fb" → AF).</p>
-                </div>
-
-                {userError && <p className="form-error" role="alert">{userError}</p>}
-                <div className="flex justify-end gap-2 pt-2">
-                  <button className="text-button" type="button" onClick={cancelEdit}>Batal</button>
-                  <Button className="button primary" type="submit" disabled={masterBusy}>{masterBusy ? 'Menyimpan...' : editingUser ? 'Simpan Perubahan' : 'Tambah Akun'}</Button>
-                </div>
-              </form>
-            </div>
-          </div>
-        )}
-      </section>
-      {userError && <p className="form-error" role="alert">{userError}</p>}
-      <section className="content-card info-card">
-        <div className="section-heading">
-          <div>
-            <h2>Akun</h2>
-            <p>Daftar akun aktif dan nonaktif.</p>
-          </div>
-        </div>
-        <div className="admin-list">
-          {data.users.map((row) => (
-            <div className="admin-row" key={row.id}>
-              <Avatar name={row.username} color={row.avatar_color} emoji={row.avatar_key} size="sm" />
-              <strong>{row.username}</strong>
-              <span>{row.role}</span>
-              <span className="text-[11px] text-ink-400">{(row.branch_ids || []).length} cabang</span>
-              <span>{row.active ? 'Aktif' : 'Nonaktif'}</span>
-              <button className="icon-button" type="button" aria-label={`Edit ${row.username}`} onClick={() => startEdit(row)}><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>
-              <button className="icon-button" type="button" aria-label={`Hapus ${row.username}`} onClick={() => removeUser(row.id)}><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18M8 6V4h8v2M19 6l-1-14H6L5 6"/></svg></button>
-            </div>
-          ))}
-        </div>
-      </section>
-    </>
-  );
 
   // ---------- Jabatan User (positions) section ----------
   const renderPositionsSection = () => (
@@ -1040,7 +1023,10 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
                         { value: 'SPV (Supervisor)', data: { type: 'SPV' } },
                         { value: 'SALES', data: { type: 'SALES' } },
                       ]}
-                      onChange={(_n, _p, opt) => setPosForm({ ...posForm, position_type: opt?.data?.type || 'BM', parent_position_id: '' })}
+                      onChange={(_n, _p, opt) => {
+                        const nextType = opt?.data?.type || 'BM';
+                        setPosForm({ ...posForm, position_type: nextType, parent_position_id: '', criteria_ids: presetCriteriaIds(nextType, criteria) });
+                      }}
                       placeholder="Pilih jabatan"
                     />
                   </div>
@@ -1086,10 +1072,15 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
                     </div>
                   </div>
                 )}
-                {/* Kriteria multi-select for position */}
+                {/* Kriteria per jabatan: checkbox terpilih menentukan kriteria
+                    yang tampil untuk jabatan ini (BM/SPV/Sales berbeda preset-nya). */}
                 <div className="col-span-2">
                   <label className="text-[13px] font-semibold">Kriteria Dokumen</label>
+                  <p className="text-[11px] text-ink-500 mt-0.5">
+                    Centang kriteria yang berlaku untuk jabatan ini ({posForm.position_type}). Kriteria berbeda per jenis: BM menilai cabang, SPV menilai timnya, Sales dinilai lengkap.
+                  </p>
                   <div className="flex gap-1.5 mt-1 mb-2">
+                    <Button type="button" className="button secondary text-[11px] px-2 py-1" onClick={() => setPosForm({ ...posForm, criteria_ids: presetCriteriaIds(posForm.position_type, criteria) })}>Sesuai Jabatan</Button>
                     <Button type="button" className="button secondary text-[11px] px-2 py-1" onClick={() => setPosForm({ ...posForm, criteria_ids: criteria.map((c) => c.id) })}>Semua</Button>
                     <Button type="button" className="button secondary text-[11px] px-2 py-1" onClick={() => setPosForm({ ...posForm, criteria_ids: [] })}>Kosongkan</Button>
                   </div>
@@ -1118,43 +1109,58 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
     </>
   );
 
-  // ---------- Kriteria section ----------
-  const renderAccessSection = () => (
-    <div className="space-y-3">
-      {pageAccessError && pageAccessData && <p className="form-error" role="alert">{pageAccessError}</p>}
-      <PageAccessMatrix
-        data={pageAccessData}
-        onToggle={togglePageAccess}
-        savingKey={pageAccessSaving}
-        error={pageAccessData ? '' : pageAccessError}
-        onRetry={loadPageAccess}
-      />
-    </div>
-  );
-
-  const renderCriteriaSection = () => (
-    <section className="content-card info-card">
-      <div className="section-heading">
-        <div>
-          <h2>Kriteria Dokumen</h2>
-          <p>Label tersimpan sebagai snapshot saat Draft dibuat.</p>
-        </div>
-      </div>
-      <div className="admin-list">
-        {data.criteria.map((criterion) => (
-          <div className="admin-row" key={criterion.id}>
-            <input defaultValue={criterion.label} onBlur={(event) => event.target.value !== criterion.label && saveCriteria(criterion, event.target.value)} />
-            <span>{criterion.target_unit || 'Unit'}</span>
-            <span>{criterion.active ? 'Aktif' : 'Nonaktif'}</span>
-          </div>
-        ))}
-      </div>
-    </section>
-  );
 
   return (
     <>
       {isMasterTab && !masterForm && userError && <p className="form-error" role="alert">{userError}</p>}
+
+      {unknownSalesmen.length > 0 && (
+        <section className="content-card info-card mb-4" aria-label="Salesman belum terdaftar">
+          <div className="section-heading">
+            <div>
+              <h2>Salesman Belum Terdaftar</h2>
+              <p>Nama dari file upload officer yang belum ada sebagai jabatan SALES di Master Data. Buat jabatannya di tab Jabatan User — salesman ini lalu hilang dari daftar.</p>
+            </div>
+            <span className="console-count">{unknownSalesmen.length}</span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="data-table w-full">
+              <thead>
+                <tr>
+                  <th>Nama (file)</th>
+                  <th>Kode</th>
+                  <th>Wilayah</th>
+                  <th>Area</th>
+                  <th>Cabang</th>
+                  <th>Kemunculan</th>
+                  <th>Terakhir</th>
+                  <th>Oleh</th>
+                  <th aria-label="Aksi" />
+                </tr>
+              </thead>
+              <tbody>
+                {unknownSalesmen.map((u) => (
+                  <tr key={u.id}>
+                    <td className="cell-main">{u.name}</td>
+                    <td>{u.code || '-'}</td>
+                    <td>{u.wilayah || '-'}</td>
+                    <td>{u.area_name || '-'}</td>
+                    <td>{u.branch_name || '-'}</td>
+                    <td className="num right">{u.occurrences}</td>
+                    <td>{u.last_seen_at ? new Date(u.last_seen_at).toLocaleDateString('id-ID') : '-'}</td>
+                    <td>{u.uploaded_by || '-'}</td>
+                    <td className="whitespace-nowrap">
+                      <button type="button" className="text-button" onClick={() => copyUnknownName(u.name)}>Salin</button>
+                      {' · '}
+                      <button type="button" className="text-button danger" onClick={() => removeUnknown(u.id)}>Hapus</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
 
       <section className="content-card info-card">
         <div className="section-heading heading-with-action">
@@ -1176,7 +1182,7 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
           </TabsList>
         </Tabs>
 
-        {tab === 'users' ? renderUserSection() : tab === 'positions' ? renderPositionsSection() : tab === 'access' ? renderAccessSection() : tab === 'criteria' ? renderCriteriaSection() : (
+        {tab === 'users' ? <UsersSection editingUser={editingUser} createUserOpen={createUserOpen} onOpenCreate={() => setCreateUserOpen(true)} masterSearch={masterSearch} onSearch={(v) => { setMasterSearch(v); setMasterPage(1); }} onCancelEdit={cancelEdit} onSubmitUser={submitUser} usernameRef={usernameRef} form={form} setForm={setForm} branchItems={branchItems} userError={userError} masterBusy={masterBusy} users={data.users} onEdit={startEdit} onRemove={removeUser} /> : tab === 'positions' ? renderPositionsSection() : tab === 'access' ? <AccessSection pageAccessError={pageAccessError} pageAccessData={pageAccessData} togglePageAccess={togglePageAccess} pageAccessSaving={pageAccessSaving} loadPageAccess={loadPageAccess} /> : tab === 'criteria' ? <CriteriaSection criteria={criteria} saveCriteria={saveCriteria} trash={trashCriteria} onDelete={deleteCriteriaItem} onRestore={restoreCriteriaItem} onAdd={addCriteriaItem} positions={positions} onApplyPreset={applyCriteriaPresetToType} applyingType={applyingType} /> : (
           <div className="space-y-3">
             <div className="flex flex-wrap items-center gap-2">
               <input type="text" className="input flex-1 min-w-[200px]" placeholder="Cari nama, kode, alamat…" value={masterSearch} onChange={(e) => { setMasterSearch(e.target.value); setMasterPage(1); }} />

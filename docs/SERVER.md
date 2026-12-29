@@ -167,19 +167,25 @@ Fungsi pendukung: `getDocument(id)` (detail lengkap), `getReadableDocument`, `fi
 | `GET /export-excel/jobs/:id` | Status job (`queued`/`running`/`done`/`failed`); officer hanya job miliknya |
 | `GET /export-excel/jobs/:id/download` | Unduh hasil job yang selesai (file dihapus setelah diunduh; TTL bersih-bersih 30 menit) |
 
-Antrean berjalan satu proses dalam satu waktu (CPU-bound); kegagalan satu job tidak menghentikan antrean. Pembuatan workbook sendiri berjalan di worker thread (`excel-export-worker.ts`) lewat antrean terpisah, sehingga event loop API tidak terblokir selama export berlangsung.
+Antrean berjalan satu proses dalam satu waktu (CPU-bound); kegagalan satu job tidak menghentikan antrean. Pembuatan workbook sendiri berjalan di worker thread (`excel-export-worker.ts`) lewat antrean terpisah, sehingga event loop API tidak terblokir selama export berlangsung. Metadata job persisten di tabel `export_jobs` (status/file/error): tahan restart server — job yang tertinggal `queued`/`running` saat startup ditandai `failed`; hasil (file) dibersihkan setelah diunduh atau lewat sweep TTL 30 menit (timer 5 menit). Pembuatan workbook berjalan di pool worker (default 2, `EXPORT_WORKERS` maks 4; `EXPORT_WORKER=off` untuk in-process); antrean dibatasi (job pending maks 20, tugas worker maks 50) dengan penolakan 429.
 
 ### `routes/criteria.ts`
 | Endpoint | Keterangan |
 |---|---|
 | `GET /api/document-formats` | Daftar format dokumen aktif |
-| `GET /api/criteria-definitions` | Definisi kriteria (terfilter per user di middleware) |
+| `GET /api/criteria-definitions` | Definisi kriteria aktif (terfilter per user di middleware). `?trash=1` mengembalikan yang sudah dihapus (`active=0`) |
 | `POST /api/criteria-definitions` | Buat definisi kriteria (izin khusus; label reserved tidak boleh diduplikasi) |
-| `PATCH /api/criteria-definitions/:id` | Ubah definisi (audit) |
-| `DELETE /api/criteria-definitions/:id` | Nonaktifkan definisi (audit) |
+| `PATCH /api/criteria-definitions/:id` | Ubah definisi (audit). `active:false` = pindah ke sampah, `active:true` = kembalikan |
+| `DELETE /api/criteria-definitions/:id` | Nonaktifkan definisi (audit). Label reserved (`GOL YG GUGUR KURANG DARI 50%`, `CALL COMPLIANCE`) ditolak 409 |
 
 ### `routes/master-data.ts` — prefix `/api/master-data`
 `GET /` mengambil seluruh master dalam satu respons. CRUD penuh untuk kelima entitas (divisi termasuk warna tag + auto-color, principal, brand per-principal, region, branch dengan region wajib + divisi-region opsional): `POST|PATCH|DELETE /divisions|principals|brands|regions|branches`. Duplikat nama ditolak 409.
+
+### `routes/master-data.ts` — salesman tak dikenal (superadmin)
+| Endpoint | Keterangan |
+|---|---|
+| `GET /unknown-salesmen` | Daftar salesman dari file upload yang belum ada jabatan SALES-nya (terbaru di atas) |
+| `DELETE /unknown-salesmen/:id` | Hapus satu catatan dari daftar |
 
 ### `routes/import.ts` — prefix `/api/master-data`
 | Endpoint | Keterangan |
@@ -190,7 +196,7 @@ Antrean berjalan satu proses dalam satu waktu (CPU-bound); kegagalan satu job ti
 Batas unggah 10MB juga berlaku di sini.
 
 ### `routes/positions.ts` — prefix `/api/positions`
-`GET /` daftar jabatan (+ cabang & kriteria terhubung); `POST /` buat jabatan (tipe BM/SPV/SALES tervalidasi, hierarki dicek); `PATCH /:id`; `DELETE /:id`. Superadmin saja untuk tulis.
+`GET /` daftar jabatan (+ cabang & kriteria terhubung); `POST /` buat jabatan (tipe BM/SPV/SALES tervalidasi, hierarki dicek); `PATCH /:id`; `DELETE /:id`; `POST /apply-criteria-preset` ganti kriteria semua jabatan sejenis dalam satu transaksi (dipakai tab Kriteria Dokumen). Superadmin saja untuk tulis.
 
 ### `routes/users.ts` — prefix `/api/users`
 `GET /` daftar user (+ cabang); `POST /` buat user (username huruf kecil, password ≥6, officer wajib cabang, jabatan harus SALES); `PATCH /:id` (termasuk guard: superadmin aktif terakhir tidak bisa diturunkan/dinonaktifkan); `DELETE /:id`.

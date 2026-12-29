@@ -1,11 +1,12 @@
 import { Loader2 } from 'lucide-react';
 import { fmtNum, fmtMoney0, fmtPct } from '../lib/format';
 import { docPeriodLabel } from '../lib/docFilters';
+import { salesDisplay } from '../lib/docHierarchy';
+import { parseMoney } from '../lib/money';
 
 // Pratinjau dokumen (header cetak, tabel golongan & kriteria) dan blok riwayat;
 // dipakai halaman Analisa Dokumen (desktop & mobile).
 
-const parseMoney = (v) => { if (!v && v !== 0) return null; const n = Number(v); return Number.isFinite(n) ? n : null; };
 const pctOf = (a, t) => (Number(t) > 0 ? (Number(a) / Number(t)) * 100 : 0);
 const ketOf = (a, t) => (Number(t) > 0 && pctOf(a, t) >= 100 ? 'Tercapai' : Number(t) > 0 ? 'Gugur' : '');
 
@@ -41,7 +42,8 @@ function isCallCompliance(row) {
 }
 
 
-export function FullDocPreview({ doc }) {
+export function FullDocPreview({ doc, positions = [], positionByName = new Map() }) {
+  const sd = salesDisplay(doc, positions, positionByName);
   const golongan = doc.golongan_rows || [];
   // Hanya baris yang punya angka yang tampil: baris tanpa target maupun
   // tercapai (termasuk total/principal kosong) disembunyikan. Header divisi
@@ -68,11 +70,12 @@ export function FullDocPreview({ doc }) {
   const headerRows = doc.doc_kind === 'spv' ? (
     <>
       <p>SUPERVISOR : SPV</p>
-      <p>NAMA PEJABAT : {doc.salesman || '-'}</p>
+      <p>NAMA PEJABAT : {sd.name}</p>
     </>
   ) : (
     <>
-      <p>SALES : {doc.salesman || '-'}</p>
+      {sd.code !== '-' && <p>KODE SALES : {sd.code}</p>}
+      <p>SALES : {sd.name}</p>
       <p>PRINCIPAL : {principalList(doc).join(', ')}</p>
     </>
   );

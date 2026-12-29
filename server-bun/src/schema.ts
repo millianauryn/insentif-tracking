@@ -227,7 +227,9 @@ export const documentCriteriaRows = mysqlTable('document_criteria_rows', {
 
 export const auditLogs = mysqlTable('audit_logs', {
   id: int('id').autoincrement().primaryKey(),
-  actorId: int('actor_id').notNull().references(() => users.id, { onDelete: 'restrict' }),
+  // Nullable + SET NULL: akun yang dihapus tidak menghapus jejak audit, hanya
+  // aktornya dikosongkan. NOT NULL + RESTRICT dulu membuat hapus akun gagal 500.
+  actorId: int('actor_id').references(() => users.id, { onDelete: 'set null' }),
   action: varchar('action', { length: 20 }).notNull(),
   entityType: varchar('entity_type', { length: 40 }).notNull(),
   entityId: int('entity_id').notNull(),
@@ -252,3 +254,29 @@ export const loginLogs = mysqlTable('login_logs', {
   success: tinyint('success').notNull().default(1),
   createdAt,
 }, (t) => [index('idx_login_logs_created').on(t.createdAt)]);
+
+// Antrian export besar: metadata job persisten (file hasil di disk tmp).
+export const exportJobs = mysqlTable('export_jobs', {
+  id: varchar('id', { length: 36 }).notNull().primaryKey(),
+  ownerId: int('owner_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  status: varchar('status', { length: 20 }).notNull().default('queued'),
+  filePath: varchar('file_path', { length: 255 }),
+  error: text('error'),
+  createdAt,
+}, (t) => [index('idx_export_jobs_created').on(t.createdAt), index('idx_export_jobs_owner').on(t.ownerId)]);
+
+// Nama salesman dari file upload yang belum ada sebagai jabatan SALES di master.
+// Terlihat hanya superadmin (Master Data) agar jabatannya bisa dibuatkan.
+export const unknownSalesmen = mysqlTable('unknown_salesmen', {
+  id: int('id').autoincrement().primaryKey(),
+  name: varchar('name', { length: 120 }).notNull(),
+  code: varchar('code', { length: 20 }),
+  personName: varchar('person_name', { length: 120 }),
+  wilayah: varchar('wilayah', { length: 120 }),
+  areaName: varchar('area_name', { length: 120 }),
+  branchName: varchar('branch_name', { length: 120 }),
+  occurrences: int('occurrences').notNull().default(1),
+  uploadedBy: varchar('uploaded_by', { length: 80 }),
+  firstSeenAt: createdAt,
+  lastSeenAt: datetime('last_seen_at', { mode: 'string' }).notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (t) => [uniqueIndex('uq_unknown_salesman_name').on(t.name), index('idx_unknown_salesman_last_seen').on(t.lastSeenAt)]);
