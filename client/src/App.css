@@ -210,7 +210,7 @@ input.sr-only { width: 1px; height: 1px; }
 
 
   .master-table { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: #fff; }
-  .master-table-head, .master-row-item { display: grid; grid-template-columns: 12px minmax(0, 1fr) 76px 118px; align-items: center; gap: 12px; padding: 9px 14px; }
+  .master-table-head, .master-row-item { display: grid; grid-template-columns: 12px minmax(0, 1fr) 76px 230px; align-items: center; gap: 10px; padding: 7px 14px; }
   .master-table-head { background: #f7faf8; border-bottom: 1px solid var(--line); padding-top: 10px; padding-bottom: 10px; }
   .master-table-head span { font-size: 12px; font-weight: 700; color: #4f5f57; }
   .master-table-head span:nth-child(3), .master-table-head span:nth-child(4) { text-align: right; }
@@ -229,11 +229,11 @@ input.sr-only { width: 1px; height: 1px; }
   .master-main { min-width: 0; }
   .master-name { margin: 0; font-size: 13.5px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .master-sub { margin: 2px 0 0; font-size: 11.5px; color: var(--grey); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .master-actions { display: flex; align-items: center; justify-content: flex-end; gap: 2px; }
+  .master-actions { display: flex; align-items: center; justify-content: flex-end; gap: 2px; flex-wrap: wrap; }
   .icon-action { display: grid; place-items: center; width: 30px; height: 30px; border: 0; background: transparent; border-radius: 6px; color: var(--subtle); cursor: pointer; }
   .icon-action:hover { background: var(--blue-soft); color: var(--blue); }
   .icon-action.danger:hover { background: var(--danger-soft); color: var(--danger); }
-  .text-action { padding: 3px 9px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink-2); font-size: 11.5px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+  .text-action { padding: 2px 7px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink-2); font-size: 11px; font-weight: 600; cursor: pointer; white-space: nowrap; }
   .text-action:hover { background: var(--blue-soft); color: var(--blue); border-color: var(--blue); }
   .text-action.danger { color: var(--danger); }
   .text-action.danger:hover { background: var(--danger-soft); border-color: var(--danger); }
@@ -383,12 +383,24 @@ input.sr-only { width: 1px; height: 1px; }
   .status-flex { justify-content: flex-start; }
   .donut-wrap { width: 112px; height: 112px; flex-basis: 112px; }
   .doc-meta { grid-template-columns: 1fr 1fr; }
-  .master-table-head, .master-row-item { grid-template-columns: 10px minmax(0, 1fr) 68px 102px; gap: 8px; padding: 9px 10px; }
+  /* Kolom status dibuang di layar sempit: titik hijau/abu sudah menyatakan
+     statusnya, dan kolom aksi butuh ruang agar tidak menimpa kolom nama. */
+  .master-table-head, .master-row-item { grid-template-columns: 10px minmax(0, 1fr) 168px; gap: 8px; padding: 7px 10px; }
+  .master-table-head span:nth-child(3) { display: none; }
+  .master-row-item > .status-pill { display: none; }
   .master-table-head span { font-size: 11px; }
+  .text-action { min-height: 44px; padding: 0 11px; display: inline-flex; align-items: center; font-size: 11.5px; }
+  .master-actions { gap: 4px; }
   .icon-action { width: 28px; height: 28px; }
   .admin-row { flex-wrap: wrap; }
   .section-heading { gap: 10px; }
   .sales-row { grid-template-columns: minmax(0, 1fr) 92px 24px; gap: 10px; }
+}
+
+/* Target sentuh tidak ditentukan lebar layar: tablet landscape tetap dapat
+   tombol setinggi44px walau kolom aksi desktop (230px) sudah muat satu baris. */
+@media screen and (pointer: coarse) {
+  .text-action { min-height: 44px; padding: 0 11px; display: inline-flex; align-items: center; font-size: 11.5px; }
 }
 
 @media print {
@@ -564,6 +576,22 @@ label.inline-flex { display: inline-flex; align-items: center; gap: 4px; }
 .seg-btn:hover { background: var(--blue-soft); }
 .seg-btn[aria-pressed="true"] { background: var(--blue); color: #fff; }
 .matrix-group { margin-bottom: 14px; }
+/* Pemisah kelompok cabang; sekaligus tombol lipat isinya (aria-expanded di JSX),
+   sengaja tanpa hiasan supaya urutan yang terbaca adalah urutan datanya. */
+.matrix-branch-head { display: flex; align-items: center; gap: 8px; width: 100%; margin: 14px 0 6px; padding: 0; border: 0; background: transparent; font-size: 12.5px; color: var(--grey); text-align: left; cursor: pointer; }
+.matrix-branch-head:first-child { margin-top: 0; }
+.matrix-branch-head strong { color: var(--text); font-size: 13px; }
+.matrix-branch-head:hover strong { color: var(--blue); }
+.matrix-branch-head:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 4px; }
+.matrix-branch-head .branch-chevron { margin-left: auto; flex-shrink: 0; transition: transform .2s ease; }
+/* Paginasi dashboard: jumlah cabang per halaman, bukan jumlah sales.
+   select dibuat lebar-otomatis karena aturan bawaan `select { width: 100% }`
+   membuatnya melebar penuh dan memecah baris jadi tiga. */
+.matrix-pager { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+.matrix-pager select { width: auto; min-width: 96px; height: 26px; min-height: 26px; padding: 0 6px; font-size: 12px; }
+.matrix-pager .pager-status { font-size: 11.5px; color: var(--grey); white-space: nowrap; }
+.matrix-pager .icon-button { padding: 4px; }
+.matrix-pager .icon-button:disabled { opacity: .35; cursor: not-allowed; }
 .matrix-group-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
 .matrix-block { border: 1px solid var(--line); border-radius: 8px; background: #fff; margin-bottom: 8px; overflow: hidden; }
 .matrix-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 7px 10px; background: #F7FAF8; border-bottom: 1px solid var(--line); font-size: 12px; }

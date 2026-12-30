@@ -164,6 +164,11 @@ export function positionsRoutes() {
           await tx.delete(positionBranches).where(eq(positionBranches.positionId, id));
           const unique = [...new Set(branch_ids.map(Number))];
           if (unique.length) await tx.insert(positionBranches).values(unique.map((bid) => ({ positionId: id, branchId: bid })));
+          // Sinkronkan kolom denormalisasi. PATCH dulu hanya mengubah
+          // position_branches, jadi branch_id menusa dan dashboard menampilkan
+          // cabang lama. Kolom ini dibaca middleware (kriteria), spv.ts (scope),
+          // dan label cabang di dashboard.
+          await tx.update(positions).set({ branchId: unique[0] ?? null, updatedAt: sql`NOW()` }).where(eq(positions.id, id));
         }
         if (Array.isArray(criteria_ids)) {
           await tx.delete(positionCriteria).where(eq(positionCriteria.positionId, id));

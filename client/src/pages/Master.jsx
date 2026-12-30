@@ -531,7 +531,24 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
   };
 
   // Atasan tidak dibatasi cabang — semua atasan aktif yang cocok tipe ditampilkan.
-  const getParentOptions = (type) => parentOptionsFor(positions, type);
+  // Atasan dibatasi cabang yang dipilih pada form; tanpa pilihan cabang, semua
+  // atasan aktif tetap ditawarkan (cabang masih opsional).
+  const getParentOptions = (type) => parentOptionsFor(
+    positions,
+    type,
+    posForm?.branch_ids?.length ? posForm.branch_ids : undefined,
+  );
+
+  // Ganti cabang: buang atasan yang tidak termasuk cabang baru supaya pilihan
+  // yang tersimpan tidak menyesatkan (tampilan jatuh ke "Tanpa atasan").
+  const changePosBranches = (ids) => {
+    const allowed = new Set(
+      parentOptionsFor(positions, posForm.position_type, ids.length ? ids : undefined).map((p) => Number(p.id)),
+    );
+    const current = Number(posForm.parent_position_id || 0);
+    const keep = !current || allowed.has(current);
+    setPosForm({ ...posForm, branch_ids: ids, parent_position_id: keep ? posForm.parent_position_id : '' });
+  };
 
   // Nama cabang atasan, supaya user tahu atasan yang dipilih berasal dari cabang mana.
   const branchLabelOf = (p) => {
@@ -1040,7 +1057,7 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
                   <label className="text-[13px] font-semibold">Kode Sales</label>
                   <input className="input w-full mt-1" value={posForm.sales_code || ''} onChange={(e) => setPosForm({ ...posForm, sales_code: e.target.value })} placeholder="Contoh: 11111" />
                 </div>
-                {/* Cabang opsional — atasan tidak dibatasi oleh cabang yang dipilih. */}
+                {/* Cabang opsional; begitu dipilih, atasan hanya dari cabang itu. */}
                 <div className="col-span-2">
                   <PickerChips
                     label="Cabang / Distributor"
@@ -1049,7 +1066,7 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
                     searchPlaceholder="Cari cabang... (mis. Banjarmasin, Kapuas)"
                     items={branchItems}
                     selected={posForm.branch_ids}
-                    onChange={(ids) => setPosForm({ ...posForm, branch_ids: ids })}
+                    onChange={changePosBranches}
                   />
                 </div>
                 {posForm.position_type !== 'BM' && (

@@ -1,12 +1,13 @@
-﻿import { useEffect, useMemo, useRef, useState } from 'react';
+﻿import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Plus, Minus, Search, ChevronDown, RotateCcw } from 'lucide-react';
+import { Plus, Minus, Search, ChevronDown, ChevronLeft, ChevronRight, RotateCcw } from 'lucide-react';
 import { Button, buttonVariants } from '../components/ui/button';
 import ComboSelect from '../components/ComboSelect';
 import { cn } from 'cn';
 import { errMsg, getCriteriaSummary, listDocuments } from '../api';
 import { branchRegionIds, cityOf } from '../lib/orgTree';
 import { docMatchesYear } from '../lib/docFilters';
+import { paginateByBranch } from '../lib/dashboardPaging';
 import { apiMonthsInRange } from '../lib/period';
 import { fmtNum, fmtMoney0 } from '../lib/format';
 
@@ -15,8 +16,22 @@ import { canCreateDocument } from '../access';
 import { parseMoney } from '../lib/money';
 const isFinal = (s) => String(s || '').toLowerCase() === 'final';
 const isDraft = (s) => String(s || '').toLowerCase() === 'draft';
-// 0 = SPV, 1 = Sales: dipakai untuk urutan matriks (SPV selalu di atas).
-const kindRank = (docs) => (docs.some((d) => d.doc_kind === 'spv') ? 0 : 1);
+
+// Urutan tampil sesuai permintaan pemilik: area KALSEL dulu, lalu cabang
+// PBJ/PBJ 2/PBJ 3 di atas cabang lain. Cabang berikutnya menyusul alfabetis
+// menurut nama panjang, lalu jenis (SPV sebelum Sales), lalu nama orang.
+const AREA_ORDER = ['KALIMANTAN SELATAN', 'KALIMANTAN TENGAH', 'KALIMANTAN TIMUR', 'KALIMANTAN UTARA'];
+// Dicocokkan terhadap branches.code (bukan nama), karena nama kini nama panjang PT.
+const BRANCH_HEAD = ['PBJ', 'PBJ 2', 'PBJ 3'];
+const orgRank = (branchCode, branchName, areaName) => {
+  const area = AREA_ORDER.indexOf(String(areaName || '').trim().toUpperCase());
+  const head = BRANCH_HEAD.indexOf(String(branchCode || '').trim().toUpperCase());
+  return [
+    area < 0 ? AREA_ORDER.length : area,
+    head < 0 ? BRANCH_HEAD.length : head,
+    String(branchName || branchCode || '').trim().toUpperCase(),
+  ];
+};
 const rp = (n) => (n === null || n === undefined || n === '' ? '-' : `Rp ${fmtMoney0(n)}`);
 
 // Matriks bulanan: label pendek seperti lembar rekap, label asli tetap di title.
@@ -147,10 +162,40 @@ export default function Dashboard({ documents = [], user, positions = [], master
   const positionById = useMemo(() => new Map(positions.map((p) => [Number(p.id), p])), [positions]);
   const branchById = useMemo(() => new Map(branches.map((b) => [Number(b.id), b])), [branches]);
 
-  const branchNameOf = (doc) => {
+  const branchIdsOf = (pos) => (Array.isArray(pos?.branch_ids) && pos.branch_ids.length
+    ? pos.branch_ids.map(Number)
+    : (pos?.branch_id ? [Number(pos.branch_id)] : []));
+
+  // Cabang milik dokumen: lewat posisi salesman, fallback kolom wilayah lama.
+  const branchOf = (doc) => {
     const pos = positionById.get(Number(doc?.salesman_position_id || doc?.position_id || 0));
     const bid = pos?.branch_id || pos?.branch_ids?.[0];
-    return branchById.get(Number(bid))?.name || doc?.wilayah || '-';
+    return branchById.get(Number(bid)) || null;
+  };
+
+  // Cabang milik satu orang: pakai dokumen dulu; sales tanpa dokumen jatuh ke
+  // cabang pada posisinya.
+  const personBranch = (person) => {
+    const fromDoc = person.docs.length ? branchOf(person.docs[0]) : null;
+    if (fromDoc) return fromDoc;
+    const ids = branchIdsOf(person.position);
+    return ids.length ? branchById.get(ids[0]) || null : null;
+  };
+
+  // Divisi sebuah posisi diturunkan dari divisi cabangnya. Dokumen memakai kolom
+  // teks divisi, posisi tidak, jadi filter divisi perlu jalan dua arah.
+  const divisionNamesOf = (pos) => {
+    const names = new Set();
+    for (const id of branchIdsOf(pos)) {
+      for (const d of branchById.get(id)?.divisions || []) names.add(String(d.name || '').trim().toUpperCase());
+    }
+    return [...names];
+  };
+
+  const areaNameOfBranch = (b) => {
+    if (!b) return '';
+    const regionIds = branchRegionIds(b);
+    return regions.find((r) => regionIds.includes(Number(r.id)))?.name || '';
   };
 
   const filteredDocs = useMemo(() => {
@@ -180,6 +225,24 @@ export default function Dashboard({ documents = [], user, positions = [], master
     };
     return docs.filter((d) => docMatchesYear(d, year) && matchesText(d) && matchesDivisi(d) && matchesJabatan(d) && matchesOrg(d));
   }, [docs, query, year, areaId, city, branchId, divisiFilter, jabatanFilter, positionById, branchById]);
+
+  // Jabatan aktif yang lolos filter teks, jabatan, cabang/area, dan divisi.
+  // Tahun sengaja tidak dipakai: sales yang belum punya dokumen sama sekali
+  // tetap harus tampil di tahun berapa pun yang dipilih.
+  const positionMatches = (p) => {
+    if (!p || p.active === 0) return false;
+    if (p.position_type !== 'SALES' && p.position_type !== 'SPV') return false;
+    if (jabatanFilter === 'spv' && p.position_type !== 'SPV') return false;
+    if (jabatanFilter === 'sales' && p.position_type === 'SPV') return false;
+    const q = query.trim().toLowerCase();
+    if (q && !String(p.name || '').toLowerCase().includes(q)) return false;
+    if (divisiFilter.length && !divisiFilter.some((n) => divisionNamesOf(p).includes(String(n).trim().toUpperCase()))) return false;
+    const ids = branchIdsOf(p);
+    if (branchId) return ids.includes(Number(branchId));
+    if (city) return ids.some((id) => String(branchById.get(id)?.city || '').toLowerCase() === String(city).toLowerCase());
+    if (areaId) return ids.some((id) => branchRegionIds(branchById.get(id) || {}).includes(Number(areaId)));
+    return true;
+  };
 
   const divisiOptions = useMemo(
     () => [...new Set(docs.map((d) => String(d.divisi || '').trim()).filter(Boolean))].sort(),
@@ -225,24 +288,68 @@ export default function Dashboard({ documents = [], user, positions = [], master
       .sort((a, b) => rank(a) - rank(b));
   }, [detailById]);
 
-  // Satu blok per sales dengan semua tag divisinya. Satu sales hanya punya satu
-  // dokumen per periode, jadi memecah per divisi memecah satu orang jadi dua.
+  // Satu blok per orang. Daftar lahir dari JABATAN aktif, bukan dari dokumen,
+  // supaya sales yang belum punya dokumen tetap tampil dengan matriks kosong.
+  // Dokumen melengkapi yang sudah ada, atau menambah nama lama yang sudah tidak
+  // ada di master.
   const matrixPeople = useMemo(() => {
     const people = new Map();
+    for (const p of positions) {
+      if (!positionMatches(p)) continue;
+      const name = String(p.name || '').trim();
+      if (name) people.set(name, { name, docs: [], position: p });
+    }
     filteredDocs.forEach((d) => {
-      const name = d.salesman || '-';
-      if (!people.has(name)) people.set(name, []);
-      people.get(name).push(d);
+      const name = String(d.salesman || '-').trim();
+      if (!people.has(name)) people.set(name, { name, docs: [], position: null });
+      people.get(name).docs.push(d);
     });
-    return [...people.entries()]
-      .map(([name, docs]) => ({
-        name,
-        docs,
-        divisis: [...new Set(docs.map((d) => String(d.divisi || 'TANPA DIVISI').trim().toUpperCase()))].sort(),
-      }))
-      // SPV dulu, Sales sesudahnya; nama alfabetis di dalam jenis yang sama.
-      .sort((a, b) => kindRank(a.docs) - kindRank(b.docs) || a.name.localeCompare(b.name));
-  }, [filteredDocs]);
+
+    return [...people.values()]
+      .map((person) => {
+        const b = personBranch(person);
+        const hasSpvDoc = person.docs.some((d) => d.doc_kind === 'spv');
+        return {
+          ...person,
+          divisis: person.docs.length
+            ? [...new Set(person.docs.map((d) => String(d.divisi || 'TANPA DIVISI').trim().toUpperCase()))].sort()
+            : divisionNamesOf(person.position),
+          kind: hasSpvDoc || person.position?.position_type === 'SPV' ? 'SPV' : 'Sales',
+          branchName: b?.name || person.docs[0]?.wilayah || '-',
+          branchCode: String(b?.code || '').trim(),
+          areaName: areaNameOfBranch(b),
+        };
+      })
+      // Kelompok per cabang (KALSEL dulu, PBJ 1/2/3 di atas), lalu SPV dulu
+      // Sales sesudahnya; nama alfabetis di dalam kelompok yang sama.
+      .sort((a, b) => {
+        const ra = orgRank(a.branchCode, a.branchName, a.areaName);
+        const rb = orgRank(b.branchCode, b.branchName, b.areaName);
+        return ra[0] - rb[0]
+          || ra[1] - rb[1]
+          || ra[2].localeCompare(rb[2])
+          || (a.kind === b.kind ? 0 : a.kind === 'SPV' ? -1 : 1)
+          || a.name.localeCompare(b.name);
+      });
+  }, [positions, filteredDocs, regions, query, jabatanFilter, divisiFilter, areaId, city, branchId, branchById]);
+
+  // Pemisah halaman dihitung per CABANG, bukan per sales (lihat dashboardPaging),
+  // supaya satu cabang tidak terpotong di dua halaman. Jumlahnya bisa diubah.
+  const [branchPageSize, setBranchPageSize] = useState(5);
+  const [page, setPage] = useState(0);
+  // Kelompok cabang yang dilipat; orangnya tetap dihitung untuk paginasi,
+  // hanya barisnya yang disembunyikan.
+  const [collapsedBranches, setCollapsedBranches] = useState(() => new Set());
+  const toggleBranch = (name) => setCollapsedBranches((prev) => {
+    const next = new Set(prev);
+    if (next.has(name)) next.delete(name);
+    else next.add(name);
+    return next;
+  });
+  const { people: visiblePeople, pageCount, page: safePage, groupCount: branchCount } = useMemo(
+    () => paginateByBranch(matrixPeople, branchPageSize, page),
+    [matrixPeople, branchPageSize, page],
+  );
 
   const monthKeys = useMemo(
     () => MONTH_LABELS.map((_, i) => `${year}-${String(i + 1).padStart(2, '0')}`),
@@ -429,9 +536,45 @@ export default function Dashboard({ documents = [], user, positions = [], master
                 ))}
               </div>
             </div>
+            {matrixPeople.length > 0 && (
+              <div className="matrix-pager">
+                <label htmlFor="dash-cabang-per-halaman" className="text-[11px] font-semibold text-ink-500">Cabang per halaman</label>
+                <select
+                  id="dash-cabang-per-halaman"
+                  value={branchPageSize}
+                  onChange={(e) => { setBranchPageSize(Number(e.target.value)); setPage(0); }}
+                >
+                  {[1, 3, 5, 10].map((n) => <option key={n} value={n}>{n} cabang</option>)}
+                  <option value={0}>Semua</option>
+                </select>
+                <span className="pager-status">Halaman {safePage + 1}/{pageCount} · {branchCount} cabang</span>
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label="Halaman sebelumnya"
+                  title="Halaman sebelumnya"
+                  disabled={safePage <= 0}
+                  onClick={() => setPage(safePage - 1)}
+                >
+                  <ChevronLeft size={15} />
+                </button>
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label="Halaman berikutnya"
+                  title="Halaman berikutnya"
+                  disabled={safePage >= pageCount - 1}
+                  onClick={() => setPage(safePage + 1)}
+                >
+                  <ChevronRight size={15} />
+                </button>
+              </div>
+            )}
             {matrixPeople.length ? (
               <section className="matrix-group" aria-label="Ringkasan per sales">
-                {matrixPeople.map((person) => {
+                {visiblePeople.map((person, personIdx) => {
+                    const prevPerson = visiblePeople[personIdx - 1];
+                    const newBranchGroup = !prevPerson || prevPerson.branchName !== person.branchName;
                     const monthDoc = new Map();
                     person.docs.forEach((d) => {
                       if (d.doc_kind === 'spv') {
@@ -440,14 +583,34 @@ export default function Dashboard({ documents = [], user, positions = [], master
                         monthDoc.set(d.period, d);
                       }
                     });
-                    const kind = person.docs.some((d) => d.doc_kind === 'spv') ? 'SPV' : 'Sales';
+                    const kind = person.kind;
                     const kindStyle = kind === 'SPV'
                       ? { bg: '#E8EEFD', fg: '#1D4ED8', border: '#A9BEEF', dot: '#1D4ED8' }
                       : { bg: '#E7F4EE', fg: '#0C5848', border: '#9CC9B8', dot: '#1F6B50' };
                     const personKey = person.name;
                     const collapsed = !expandedPeople.has(personKey);
+                    const branchCollapsed = collapsedBranches.has(person.branchName);
                     return (
-                      <article key={person.name} className="matrix-block">
+                      <Fragment key={person.name}>
+                        {newBranchGroup && (
+                          <button
+                            type="button"
+                            className="matrix-branch-head"
+                            aria-expanded={!branchCollapsed}
+                            onClick={() => toggleBranch(person.branchName)}
+                          >
+                            <strong>{person.branchName}</strong>
+                            {person.areaName ? <span>{person.areaName}</span> : null}
+                            <ChevronDown
+                              size={14}
+                              className="branch-chevron"
+                              aria-hidden="true"
+                              style={{ transform: branchCollapsed ? 'rotate(-90deg)' : 'rotate(0deg)' }}
+                            />
+                          </button>
+                        )}
+                        {!branchCollapsed && (
+                        <article className="matrix-block">
                         <div className="flex items-center gap-1 pr-1.5">
                         <button
                           type="button"
@@ -473,7 +636,7 @@ export default function Dashboard({ documents = [], user, positions = [], master
                               </span>
                             );
                           })}
-                          <span className="matrix-meta">{branchNameOf(person.docs[0])} · {person.docs.length} dokumen · Total insentif 1 tahun: {rp(person.docs.reduce((s, d) => s + Number(d.insentif_total || 0), 0))}</span>
+                          <span className="matrix-meta">{person.branchName} · {person.docs.length} dokumen · Total insentif 1 tahun: {rp(person.docs.reduce((s, d) => s + Number(d.insentif_total || 0), 0))}</span>
                           <Sparkline values={monthKeys.map((k) => (monthDoc.get(k) ? Number(monthDoc.get(k).insentif_total) || 0 : null))} />
                           <span className="matrix-head-chevron" style={{ transform: collapsed ? 'rotate(-90deg)' : 'rotate(0deg)' }} aria-hidden="true"><ChevronDown size={16} /></span>
                         </button>
@@ -521,7 +684,9 @@ export default function Dashboard({ documents = [], user, positions = [], master
                           </table>
                         </div>
                         )}
-                      </article>
+                        </article>
+                        )}
+                      </Fragment>
                     );
                 })}
               </section>

@@ -54,5 +54,6 @@ export function activePositionsByType(positions, type) {
   return (positions || []).filter((p) => p.position_type === type && p.active !== 0);
 }
 
-// Setelah cabang diganti, atasan yang sudah dipilih tetap dipakai —
-// atasan boleh lintas cabang, jadi tidak ada yang perlu dibuang.
+// Setelah cabang diganti, atasan yang tidak termasuk cabang baru dibuang oleh
+// pemanggil (lihat changePosBranches di Master.jsx); atasan boleh melayani
+// banyak cabang, jadi kandidat disaring dengan kecocokan salah satu cabang.

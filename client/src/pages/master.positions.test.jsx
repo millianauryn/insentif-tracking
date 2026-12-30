@@ -90,7 +90,8 @@ describe('Master — Jabatan User: indikator & toggle aktif', () => {
 
 // Form Jabatan User tidak boleh memaksa isian:
 //  - Tanggal Masuk boleh kosong
-//  - Atasan boleh kosong, dan tidak dibatasi oleh cabang yang dipilih
+//  - Atasan boleh kosong; cabang juga opsional, tapi begitu cabang dipilih
+//    atasan dibatasi ke cabang itu.
 describe('Master — form Jabatan User: field opsional', () => {
   const src = readFileSync(resolve(here, './Master.jsx'), 'utf8');
   const lines = src.split('\n');
@@ -108,9 +109,13 @@ describe('Master — form Jabatan User: field opsional', () => {
     expect(src).not.toContain('Pilih cabang dulu');
   });
 
-  it('atasan tidak lagi difilter per cabang', () => {
-    expect(src).toContain('parentOptionsFor(positions, type)');
-    expect(src).not.toContain('keepValidParent');
+  it('atasan difilter cabang yang dipilih, dan pilihan lama dibuang saat cabang berubah', () => {
+    // Form meneruskan cabang terpilih; tanpa cabang (opsional) semua atasan ditawarkan.
+    expect(src).toContain('posForm?.branch_ids?.length ? posForm.branch_ids : undefined');
+    // Cabang berubah → atasan di luar cabang baru tidak boleh tersimpan diam-diam,
+    // karena tampilannya jatuh ke "Tanpa atasan" sementara id-nya masih dikirim.
+    expect(src).toContain('changePosBranches');
+    expect(src).toContain('onChange={changePosBranches}');
   });
 
   it('kolom SPV menampilkan atasan apa pun yang dipilih', () => {
