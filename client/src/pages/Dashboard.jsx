@@ -337,10 +337,23 @@ export default function Dashboard({ documents = [], user, positions = [], master
   // supaya satu cabang tidak terpotong di dua halaman. Jumlahnya bisa diubah.
   const [branchPageSize, setBranchPageSize] = useState(5);
   const [page, setPage] = useState(0);
-  // Kelompok cabang yang dilipat; orangnya tetap dihitung untuk paginasi,
-  // hanya barisnya yang disembunyikan.
-  const [collapsedBranches, setCollapsedBranches] = useState(() => new Set());
-  const toggleBranch = (name) => setCollapsedBranches((prev) => {
+  // Kelompok cabang default tertutup (pola sama dengan matriks per orang);
+  // hanya cabang yang dibuka yang disimpan di sessionStorage, jadi keadaan
+  // tidak reset saat pindah halaman. Orangnya tetap dihitung untuk paginasi.
+  const [expandedBranches, setExpandedBranches] = useState(() => {
+    try {
+      const raw = sessionStorage.getItem('dashboard-expanded-branches');
+      const arr = raw ? JSON.parse(raw) : [];
+      return new Set(Array.isArray(arr) ? arr.filter((x) => typeof x === 'string') : []);
+    } catch { return new Set(); }
+  });
+  useEffect(() => {
+    try {
+      if (expandedBranches.size) sessionStorage.setItem('dashboard-expanded-branches', JSON.stringify([...expandedBranches]));
+      else sessionStorage.removeItem('dashboard-expanded-branches');
+    } catch { /* storage diblokir: state tetap jalan sesi ini */ }
+  }, [expandedBranches]);
+  const toggleBranch = (name) => setExpandedBranches((prev) => {
     const next = new Set(prev);
     if (next.has(name)) next.delete(name);
     else next.add(name);
@@ -589,7 +602,7 @@ export default function Dashboard({ documents = [], user, positions = [], master
                       : { bg: '#E7F4EE', fg: '#0C5848', border: '#9CC9B8', dot: '#1F6B50' };
                     const personKey = person.name;
                     const collapsed = !expandedPeople.has(personKey);
-                    const branchCollapsed = collapsedBranches.has(person.branchName);
+                    const branchCollapsed = !expandedBranches.has(person.branchName);
                     return (
                       <Fragment key={person.name}>
                         {newBranchGroup && (
