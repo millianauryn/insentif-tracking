@@ -1,8 +1,8 @@
 // Data layer server: MariaDB lewat Drizzle ORM.
 // SQLite tidak dipakai di server lagi — itu untuk data lokal mobile (offline cache).
-import { and, count, eq, sql, type SQL } from 'drizzle-orm';
+import { and, count, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { db } from './database.ts';
-import { criteriaDefinitions, documentFormats, positionCriteria, positions, rolePageAccess, users } from './schema.ts';
+import { branches, criteriaDefinitions, documentFormats, positionCriteria, positions, rolePageAccess, users } from './schema.ts';
 import { hashPassword, validatePassword, validateUsername } from './auth.ts';
 import { CRITERIA_BY_POSITION_TYPE, CRITERIA_LABELS } from './constants.ts';
 import { DEFAULT_PAGE_ACCESS, PAGES, ROLES } from './pageAccess.ts';
@@ -10,6 +10,17 @@ import { DEFAULT_PAGE_ACCESS, PAGES, ROLES } from './pageAccess.ts';
 export { db };
 
 type Row = Record<string, any>;
+
+// Validasi cabang yang dirujuk branch_ids: tanpa ini, cabang yang terhapus di
+// antara form dimuat dan dikirim membuat insert user_branches /
+// position_branches gagal FK dan dibalas 500 SERVER_ERROR yang menyesatkan.
+// Dipakai rute users dan positions.
+export async function missingBranchIds(ids: number[]): Promise<number[]> {
+  if (!ids.length) return [];
+  const found = await db.select({ id: branches.id }).from(branches).where(inArray(branches.id, ids));
+  const foundSet = new Set(found.map((b) => Number(b.id)));
+  return ids.filter((id) => !foundSet.has(id));
+}
 
 // Helper query: pakai sql template Drizzle (parameter tetap ter-bind, aman).
 export async function all<T = Row>(chunk: SQL): Promise<T[]> {

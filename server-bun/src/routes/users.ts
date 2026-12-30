@@ -2,8 +2,8 @@ import { Elysia } from 'elysia';
 import { count, eq, sql } from 'drizzle-orm';
 import { hashPassword, validatePassword, validateUsername } from '../auth.ts';
 import { authDerive, requireRole, requireUser } from '../middleware.ts';
-import { badRequest, conflict, notFound, forbidden } from '../http.ts';
-import { db } from '../db.ts';
+import { badRequest, conflict, notFound, forbidden, unprocessable } from '../http.ts';
+import { db, missingBranchIds } from '../db.ts';
 import { positionBranches, positions, userBranches, users } from '../schema.ts';
 
 const VALID_ROLES = ['superadmin', 'officer', 'observer'];
@@ -76,6 +76,13 @@ export function usersRoutes() {
       if (userRole === 'officer' && (!Array.isArray(branch_ids) || branch_ids.length === 0)) {
         throw badRequest('Officer must have at least one branch');
       }
+      const uniqueBranches = Array.isArray(branch_ids) ? [...new Set(branch_ids.map(Number))] : [];
+      // Cabang bisa terhapus antara form dimuat dan dikirim; tanpa cek ini
+      // FK user_branches menjatuhkan request dengan 500 yang menyesatkan.
+      const missingBranches = await missingBranchIds(uniqueBranches);
+      if (missingBranches.length) {
+        throw unprocessable(`Cabang tidak ditemukan (id ${missingBranches.join(', ')}). Muat ulang halaman lalu pilih cabang yang tersedia.`, 'BRANCH_NOT_FOUND');
+      }
       if (position_id !== undefined && position_id !== null) {
         const pos = await db.select({ id: positions.id, positionType: positions.positionType }).from(positions)
           .where(sql`${positions.id} = ${position_id} AND ${positions.active} = 1`).limit(1).then((r) => r[0]);
@@ -100,7 +107,6 @@ export function usersRoutes() {
           active: 1,
         });
         const id = Number(info[0].insertId);
-        const uniqueBranches = Array.isArray(branch_ids) ? [...new Set(branch_ids.map(Number))] : [];
         if (uniqueBranches.length) {
           await tx.insert(userBranches).values(uniqueBranches.map((bid) => ({ userId: id, branchId: bid })));
         }
@@ -135,6 +141,12 @@ export function usersRoutes() {
       const finalRoleForCheck = userRole !== undefined ? userRole : user.role;
       if (Array.isArray(branch_ids) && finalRoleForCheck === 'officer' && branch_ids.length === 0) {
         throw badRequest('Officer must have at least one branch');
+      }
+      if (Array.isArray(branch_ids)) {
+        const missingBranches = await missingBranchIds([...new Set(branch_ids.map(Number))]);
+        if (missingBranches.length) {
+          throw unprocessable(`Cabang tidak ditemukan (id ${missingBranches.join(', ')}). Muat ulang halaman lalu pilih cabang yang tersedia.`, 'BRANCH_NOT_FOUND');
+        }
       }
 
       const updates: Partial<typeof users.$inferInsert> = {};

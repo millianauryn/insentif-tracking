@@ -31,13 +31,17 @@ export function logsRoutes() {
         q ? sql`(u.username LIKE ${`%${q}%`} OR a.action LIKE ${`%${q}%`})` : null,
       ].filter((c): c is SQL => c !== null);
       const where = conditions.length ? sql`WHERE ${sql.join(conditions, sql` AND `)}` : sql``;
-      const total = (await one<{ c: number }>(sql`SELECT COUNT(*) c FROM audit_logs a LEFT JOIN users u ON u.id = a.actor_id ${where}`))?.c;
-      const rows = await all(sql`
-        SELECT a.id, a.action, a.entity_type, a.entity_id, a.created_at, a.new_value,
-               COALESCE(u.username, CONCAT('#', a.actor_id)) actor
-        FROM audit_logs a LEFT JOIN users u ON u.id = a.actor_id ${where}
-        ORDER BY a.id DESC LIMIT ${limit} OFFSET ${offset}
-      `);
+      // Dua query ini berjalan paralel: diurutkan, masing-masing menunggu
+      // roundtrip penuh sehingga biaya endpoint jadi dua kali lipat.
+      const [total, rows] = await Promise.all([
+        one<{ c: number }>(sql`SELECT COUNT(*) c FROM audit_logs a LEFT JOIN users u ON u.id = a.actor_id ${where}`),
+        all(sql`
+          SELECT a.id, a.action, a.entity_type, a.entity_id, a.created_at, a.new_value,
+                 COALESCE(u.username, CONCAT('#', a.actor_id)) actor
+          FROM audit_logs a LEFT JOIN users u ON u.id = a.actor_id ${where}
+          ORDER BY a.id DESC LIMIT ${limit} OFFSET ${offset}
+        `),
+      ]);
       // Detail singkat untuk log input: sales dan periode dari snapshot JSON.
       const mapped = (rows as any[]).map((r) => {
         let snap: any = null;
@@ -48,6 +52,6 @@ export function logsRoutes() {
           salesman: snap?.salesman ?? null, period: snap?.period ?? null,
         };
       });
-      return { rows: mapped, total: Number(total || 0) };
+      return { rows: mapped, total: Number(total?.c || 0) };
     });
 }

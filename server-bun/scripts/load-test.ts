@@ -23,6 +23,13 @@ const ids: number[] = (listRes.documents || []).map((d: any) => d.id);
 const allIdsParam = ids.join(',');
 const pickId = () => ids[Math.floor(Math.random() * ids.length)];
 
+// Posisi SPV dipilih dari database, bukan ditulis mati. Id lama (15) ikut
+// terhapus saat pembersihan posisi, dan endpoint itu lalu403 untuk sekitar5%
+// request campuran tanpa ada yang menunjuk kesalahannya.
+const posList = await (await fetch(`${BASE}/api/positions`, { headers: { Cookie: cookie } })).json();
+const spvPositionId = Number((posList.positions || []).find((p: any) => p.position_type === 'SPV')?.id || 0);
+if (!spvPositionId) console.log('PERINGATAN: tidak ada posisi SPV, endpoint spv preview dikeluarkan dari journey');
+
 type Endpoint = { name: string; path: () => string; init?: () => RequestInit; weight: number };
 const JOURNEY: Endpoint[] = [
   { name: 'list documents 500', path: () => '/api/documents?limit=500', weight: 25 },
@@ -31,9 +38,10 @@ const JOURNEY: Endpoint[] = [
   { name: 'master-data', path: () => '/api/master-data', weight: 10 },
   { name: 'positions', path: () => '/api/positions', weight: 10 },
   { name: 'logs audit', path: () => '/api/logs?type=audit&limit=20', weight: 5 },
-  { name: 'spv preview', path: () => '/api/documents/spv/preview?position_id=15&period=2026-09&period_end=2026-09', weight: 5 },
+  { name: 'spv preview', path: () => `/api/documents/spv/preview?position_id=${spvPositionId}&period=2026-09&period_end=2026-09`, weight: 5 },
   { name: 'export 5 dokumen', path: () => '/api/documents/export-excel', init: () => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: ids.slice(0, 5) }) }), weight: 5 },
 ];
+if (!spvPositionId) JOURNEY.splice(JOURNEY.findIndex((e) => e.name === 'spv preview'), 1);
 const totalWeight = JOURNEY.reduce((a, e) => a + e.weight, 0);
 function pickEndpoint(): Endpoint {
   let r = Math.random() * totalWeight;
@@ -46,7 +54,7 @@ const pct = (arr: number[], p: number) => {
   return s[Math.min(s.length - 1, Math.floor((p / 100) * s.length))];
 };
 
-async function runStage(concurrency: number, seconds: number, endpoints: Endpoint[], label: string) {
+async function runStage(concurrency: number, seconds: number, endpoints: Endpoint[], label: string, quiet = false) {
   const perEndpoint = new Map<string, number[]>();
   const errors = new Map<string, number>();
   let total = 0;
@@ -76,15 +84,27 @@ async function runStage(concurrency: number, seconds: number, endpoints: Endpoin
   await Promise.all(Array.from({ length: concurrency }, () => vu()));
   const elapsed = (performance.now() - startedAt) / 1000;
   const errTotal = [...errors.values()].reduce((a, b) => a + b, 0);
+  if (quiet) {
+    console.log(`--- ${label}: ${total} req, ${errTotal} error ---`);
+    return { total, errTotal, elapsed };
+  }
   console.log(`\n--- ${label}: ${concurrency} VU x ${seconds}s | req=${total} err=${errTotal} (${total ? ((errTotal / total) * 100).toFixed(2) : 0}%) throughput=${(total / elapsed).toFixed(1)} req/s ---`);
   for (const [name, times] of [...perEndpoint.entries()].sort((a, b) => pct(b[1], 95) - pct(a[1], 95))) {
     const avg = Math.round((times.reduce((a, b) => a + b, 0) / times.length) * 10) / 10;
-    console.log(`  ${name.padEnd(28)} n=${String(times.length).padStart(5)} avg=${String(avg).padStart(7)}ms p50=${pct(times, 50).toFixed(1).padStart(7)} p95=${pct(times, 95).toFixed(1).padStart(8)} p99=${pct(times, 99).toFixed(1).padStart(8)} max=${Math.max(...times).toFixed(0)}`);
+    const err = errors.get(name) || 0;
+    console.log(`  ${name.padEnd(28)} n=${String(times.length).padStart(5)} err=${String(err).padStart(4)} avg=${String(avg).padStart(7)}ms p50=${pct(times, 50).toFixed(1).padStart(7)} p95=${pct(times, 95).toFixed(1).padStart(8)} p99=${pct(times, 99).toFixed(1).padStart(8)} max=${Math.max(...times).toFixed(0)}`);
   }
   return { total, errTotal, elapsed };
 }
 
 console.log(`Load test -> ${BASE} | dokumen tersedia: ${ids.length}`);
+
+// Pemanasan: JIT, cache master-data/positions, dan pool koneksi belum hangat
+// di menit pertama setelah restart. Tanpa pemanasan, tahap pertama terukur
+// jauh lebih lambat dan menyesatkan (pernah terbaca 136 req/s, hangat 828).
+const WARMUP_SECONDS = Math.max(1, Number((process.argv.find((a) => a.startsWith('--warmup=')) || '--warmup=8').split('=')[1]) || 8);
+await runStage(Math.min(5, STAGES[0] || 5), WARMUP_SECONDS, JOURNEY, `pemanasan ${WARMUP_SECONDS}s (tidak diukur)`, true);
+
 for (const stage of STAGES) {
   await runStage(stage, SECONDS, JOURNEY, `tahap ${stage} VU (campuran)`);
 }

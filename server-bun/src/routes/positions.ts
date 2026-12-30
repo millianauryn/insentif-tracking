@@ -1,8 +1,8 @@
 import { Elysia } from 'elysia';
 import { eq, inArray, sql } from 'drizzle-orm';
 import { authDerive, requireRole, requireUser, clearCriteriaCache } from '../middleware.ts';
-import { badRequest, notFound } from '../http.ts';
-import { all, db } from '../db.ts';
+import { badRequest, notFound, unprocessable } from '../http.ts';
+import { all, db, missingBranchIds } from '../db.ts';
 import { positionBranches, positionCriteria, positions } from '../schema.ts';
 
 const VALID_TYPES = ['BM', 'SPV', 'SALES'];
@@ -38,25 +38,49 @@ function validateArrayFields(body: any): void {
   if (body.criteria_ids !== undefined && !Array.isArray(body.criteria_ids)) throw badRequest('criteria_ids harus array');
 }
 
+// Cabang bisa terhapus antara form dimuat dan dikirim; tanpa cek ini insert
+// position_branches gagal FK dan dibalas 500 SERVER_ERROR yang menyesatkan.
+async function assertBranchesExist(branchIds: unknown): Promise<void> {
+  if (!Array.isArray(branchIds)) return;
+  const missing = await missingBranchIds([...new Set(branchIds.map(Number))]);
+  if (missing.length) {
+    throw unprocessable(`Cabang tidak ditemukan (id ${missing.join(', ')}). Muat ulang halaman lalu pilih cabang yang tersedia.`, 'BRANCH_NOT_FOUND');
+  }
+}
+
+// Dua scan penuh (position_branches + position_criteria, ±2,3ms) dijalankan di
+// setiap GET /api/positions. Di-cache singkat; rute tulis mengosongkannya lewat
+// hook di bawah. Dua detik cukup: definisi kriteria yang dihapus baru akan
+// hilang dari `criteria_ids` setelah TTL, dan itu jendela yang tidak terlihat.
+const BRIDGE_TTL_MS = 2_000;
+let bridgeCache: { branchesBy: Map<number, number[]>; criteriaBy: Map<number, number[]>; at: number } | null = null;
+
 export function positionsRoutes() {
   return new Elysia({ prefix: '/api/positions' })
     .derive(authDerive())
+    .onAfterResponse(({ request }) => {
+      if (request.method !== 'GET') bridgeCache = null;
+    })
     .get('/', async ({ authUser }) => {
       const user = requireUser(authUser);
       const list = user.role === 'superadmin'
         ? await all(sql`${sql.raw(POSITION_SELECT)} ${sql.raw(POSITION_ORDER)}`)
         : await all(sql`${sql.raw(POSITION_SELECT)} WHERE p.active = 1 ${sql.raw(POSITION_ORDER)}`);
 
-      const branchesBy = new Map<number, number[]>();
-      for (const r of await db.select({ positionId: positionBranches.positionId, branchId: positionBranches.branchId }).from(positionBranches)) {
-        if (!branchesBy.has(r.positionId)) branchesBy.set(r.positionId, []);
-        branchesBy.get(r.positionId)!.push(r.branchId);
+      if (!bridgeCache || Date.now() - bridgeCache.at >= BRIDGE_TTL_MS) {
+        const branchesBy = new Map<number, number[]>();
+        for (const r of await db.select({ positionId: positionBranches.positionId, branchId: positionBranches.branchId }).from(positionBranches)) {
+          if (!branchesBy.has(r.positionId)) branchesBy.set(r.positionId, []);
+          branchesBy.get(r.positionId)!.push(r.branchId);
+        }
+        const criteriaBy = new Map<number, number[]>();
+        for (const r of await db.select({ positionId: positionCriteria.positionId, criteriaId: positionCriteria.criteriaId }).from(positionCriteria)) {
+          if (!criteriaBy.has(r.positionId)) criteriaBy.set(r.positionId, []);
+          criteriaBy.get(r.positionId)!.push(r.criteriaId);
+        }
+        bridgeCache = { branchesBy, criteriaBy, at: Date.now() };
       }
-      const criteriaBy = new Map<number, number[]>();
-      for (const r of await db.select({ positionId: positionCriteria.positionId, criteriaId: positionCriteria.criteriaId }).from(positionCriteria)) {
-        if (!criteriaBy.has(r.positionId)) criteriaBy.set(r.positionId, []);
-        criteriaBy.get(r.positionId)!.push(r.criteriaId);
-      }
+      const { branchesBy, criteriaBy } = bridgeCache;
       return {
         positions: (list as any[]).map((p) => ({
           ...p,
@@ -74,6 +98,7 @@ export function positionsRoutes() {
       const { name, position_type, join_date, parent_position_id, branch_ids, criteria_ids, sales_code } = input;
       const hierarchyMsg = await hierarchyError(parent_position_id);
       if (hierarchyMsg) throw badRequest(hierarchyMsg);
+      await assertBranchesExist(branch_ids);
 
       const positionId = await db.transaction(async (tx) => {
         const info = await tx.insert(positions).values({
@@ -140,6 +165,7 @@ export function positionsRoutes() {
         .from(positions).where(eq(positions.id, id)).limit(1).then((r) => r[0]);
       if (!position) throw notFound('Position not found');
       if (position_type !== undefined && !VALID_TYPES.includes(position_type)) throw badRequest('Invalid position type');
+      await assertBranchesExist(branch_ids);
       if (position_type !== undefined || parent_position_id !== undefined) {
         const hierarchyMsg = await hierarchyError(
           parent_position_id !== undefined ? (parent_position_id || null) : position.parentPositionId,

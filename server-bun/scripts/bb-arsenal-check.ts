@@ -32,11 +32,16 @@ function check(test: string, expect: string, got: string, pass: boolean) {
 }
 
 const admin = await login('admin', 'password123');
+// Cabang acuan dipilih dari database: id lama (1) sudah tidak ada (cabang demo
+// dihapus), dan FK user_branches menjatuhkan setup dengan 500.
+const masterRes = await (await fetch(`${BASE}/api/master-data`, { headers: { Cookie: admin.cookie } })).json();
+const ANY_BRANCH_ID = (masterRes.branches || []).find((b: any) => b.is_active !== 0)?.id;
+if (!ANY_BRANCH_ID) throw new Error('tidak ada cabang aktif untuk setup officer');
 async function ensureUser(username: string, role = 'officer'): Promise<number | null> {
   const list = await req(admin, 'GET', '/api/users');
   const found = (list.json?.users || []).find((u: any) => u.username === username);
   if (found) return found.id;
-  const c = await req(admin, 'POST', '/api/users', { username, password: 'Test12345!', role, ...(role === 'officer' ? { branch_ids: [1] } : {}) });
+  const c = await req(admin, 'POST', '/api/users', { username, password: 'Test12345!', role, ...(role === 'officer' ? { branch_ids: [ANY_BRANCH_ID] } : {}) });
   return c.json?.user?.id ?? null;
 }
 const userAId = await ensureUser('zzsec2a');
@@ -52,7 +57,7 @@ async function ensureSalesman(name: string): Promise<number | null> {
   const list = await req(admin, 'GET', '/api/positions');
   const found = (list.json?.positions || []).find((p: any) => p.position_type === 'SALES' && String(p.name).trim().toLowerCase() === name.trim().toLowerCase());
   if (found) return found.id;
-  const p = await req(admin, 'POST', '/api/positions', { name, position_type: 'SALES', branch_ids: [1] });
+  const p = await req(admin, 'POST', '/api/positions', { name, position_type: 'SALES', branch_ids: [ANY_BRANCH_ID] });
   return p.json?.position?.id ?? null;
 }
 

@@ -62,11 +62,25 @@ function validateRequiredString(value: unknown, field: string, maxLen = MAX_NAME
 const toIdArray = (value: unknown): number[] =>
   Array.isArray(value) ? value.map(Number) : (value ? [Number(value)] : []);
 
+// Master data jarang berubah tapi dibaca hampir di semua halaman:7 query per
+// request (±4,9ms dari total5,1ms endpointnya). Di-cache singkat dan di-
+// invalidasi oleh hook di bawah pada setiap rute tulis, jadi perubahan tetap
+// langsung terlihat tanpa menunggu TTL habis.
+const MASTER_TTL_MS = 5_000;
+let masterCache: { data: Record<string, unknown>; at: number } | null = null;
+export function clearMasterDataCache(): void { masterCache = null; }
+
 export function masterDataRoutes() {
   return new Elysia({ prefix: '/api/master-data' })
     .derive(authDerive())
+    // Satu tempat untuk semua rute tulis (divisi/principal/brand/region/cabang),
+    // supaya tidak ada rute yang lupa meng-invalidasi.
+    .onAfterResponse(({ request }) => {
+      if (request.method !== 'GET') masterCache = null;
+    })
     .get('/', async ({ authUser }) => {
       requireUser(authUser);
+      if (masterCache && Date.now() - masterCache.at < MASTER_TTL_MS) return masterCache.data;
       const [divisionRows, principalRows, brandRows, regionRows, branchRows, branchDivisionRows, branchRegionRows] = await Promise.all([
         db.select({ id: divisions.id, name: divisions.name, code: divisions.code, color: divisions.color, isActive: divisions.isActive }).from(divisions),
         db.select({ id: principals.id, name: principals.name, code: principals.code, address: principals.address, divisionId: principals.divisionId, isActive: principals.isActive }).from(principals),
@@ -86,7 +100,7 @@ export function masterDataRoutes() {
       const divisionsByBranch = byBranch(branchDivisionRows);
       const regionsByBranch = byBranch(branchRegionRows);
       const sortByName = <T extends { name: string }>(rows: T[]) => rows.sort((a, b) => a.name.localeCompare(b.name));
-      return {
+      const data = {
         divisions: sortByName(divisionRows).map((r) => ({ ...r, is_active: r.isActive })),
         principals: sortByName(principalRows).map((r) => ({ ...r, division_id: r.divisionId, is_active: r.isActive })),
         brands: sortByName(brandRows).map((r) => ({ ...r, principal_id: r.principalId, is_active: r.isActive })),
@@ -99,6 +113,8 @@ export function masterDataRoutes() {
           regions: regionsByBranch[b.id] || [],
         })),
       };
+      masterCache = { data, at: Date.now() };
+      return data;
     })
     .post('/divisions', async ({ authUser, body, set }) => {
       requireRole(requireUser(authUser), 'superadmin');

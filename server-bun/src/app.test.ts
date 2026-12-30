@@ -610,6 +610,42 @@ describe('server Bun + Elysia + MariaDB', () => {
     expect((afterBody.unknown_salesmen || []).some((u: any) => u.name === 'PBJ-ORANGBARU')).toBe(false);
   });
 
+  it('branch_ids yang menunjuk cabang terhapus dibalas 422, bukan 500', async () => {
+    // Cabang bisa terhapus di antara form dimuat dan dikirim; dulu pelanggaran
+    // FK user_branches/position_branches lolos sebagai SERVER_ERROR.
+    const jsonHeaders = { 'content-type': 'application/json', 'x-csrf-token': csrf };
+    const ghost = 999_999;
+
+    const mkUser = await authed('/api/users', {
+      method: 'POST',
+      headers: jsonHeaders,
+      body: JSON.stringify({ username: 'zzghost', password: 'Ghost123!', role: 'officer', branch_ids: [ghost] }),
+    });
+    expect(mkUser.status).toBe(422);
+    const userBody = await mkUser.json() as any;
+    expect(userBody.error.code).toBe('BRANCH_NOT_FOUND');
+    expect(String(userBody.error.message)).toContain(String(ghost));
+
+    const mkPos = await authed('/api/positions', {
+      method: 'POST',
+      headers: jsonHeaders,
+      body: JSON.stringify({ name: 'ZZ GHOST SALES', position_type: 'SALES', branch_ids: [ghost] }),
+    });
+    expect(mkPos.status).toBe(422);
+
+    // PATCH users dengan cabang hilang juga 422, dan user lama tidak berubah.
+    const users = await (await authed('/api/users')).json() as any;
+    const existing = users.users.find((u: any) => u.role === 'officer');
+    if (existing) {
+      const patched = await authed(`/api/users/${existing.id}`, {
+        method: 'PATCH',
+        headers: jsonHeaders,
+        body: JSON.stringify({ branch_ids: [ghost] }),
+      });
+      expect(patched.status).toBe(422);
+    }
+  });
+
   it('kriteria bisa ditambah, dihapus ke sampah, lalu dikembalikan', async () => {
     const jsonHeaders = { 'content-type': 'application/json', 'x-csrf-token': csrf };
     const activeLabels = async () => ((await (await authed('/api/criteria-definitions')).json() as any).criteria as any[]);

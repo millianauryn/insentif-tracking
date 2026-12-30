@@ -35,24 +35,34 @@ const admin = await login('admin', 'password123');
 console.log('admin role:', admin.role);
 
 // ---------- Setup data buangan ----------
-const reg = await req(admin, 'POST', '/api/master-data/regions', { name: 'ZZSEC-REG' });
-const regId = reg.json?.region?.id;
-const br = await req(admin, 'POST', '/api/master-data/branches', { name: 'ZZSEC-BR2', region_id: regId, city: 'ZZTESTCITY' });
-const branch2 = br.json?.branch?.id;
-const pos = await req(admin, 'POST', '/api/positions', { name: 'ZZSPV BRANCH2', position_type: 'SPV', branch_ids: [branch2] });
-const spvPos2 = pos.json?.position?.id;
+// Idempoten: run yang gagal di tengah meninggalkan sisa (cleanup tidak selalu
+// sampai), dan nama region yang unik membuat POST berikutnya 409 lalu seluruh
+// setup mati di titik yang sama. Cari dulu, pakai bila sudah ada.
+const masterList = await (await fetch(`${BASE}/api/master-data`, { headers: { Cookie: admin.cookie } })).json();
+const posList = await (await fetch(`${BASE}/api/positions`, { headers: { Cookie: admin.cookie } })).json();
+const regId = (masterList.regions || []).find((r: any) => r.name === 'ZZSEC-REG')?.id
+  ?? (await req(admin, 'POST', '/api/master-data/regions', { name: 'ZZSEC-REG' })).json?.region?.id;
+const branch2 = (masterList.branches || []).find((b: any) => b.name === 'ZZSEC-BR2')?.id
+  ?? (await req(admin, 'POST', '/api/master-data/branches', { name: 'ZZSEC-BR2', region_id: regId, city: 'ZZTESTCITY' })).json?.branch?.id;
+const spvPos2 = (posList.positions || []).find((p: any) => p.name === 'ZZSPV BRANCH2')?.id
+  ?? (await req(admin, 'POST', '/api/positions', { name: 'ZZSPV BRANCH2', position_type: 'SPV', branch_ids: [branch2] })).json?.position?.id;
 console.log('setup branch2=', branch2, 'spvPos2=', spvPos2);
+
+// Cabang acuan dipilih dari database: id lama (1) ikut terhapus saat cabang
+// demo dibersihkan, dan FK user_branches menjatuhkan seluruh setup dengan 500.
+const masterRes = await (await fetch(`${BASE}/api/master-data`, { headers: { Cookie: admin.cookie } })).json();
+const ANY_BRANCH_ID = (masterRes.branches || []).find((b: any) => b.is_active !== 0)?.id;
+if (!ANY_BRANCH_ID) throw new Error('tidak ada cabang aktif untuk setup officer');
 
 async function ensureUser(username: string): Promise<number | null> {
   const list = await req(admin, 'GET', '/api/users');
   const found = (list.json?.users || []).find((u: any) => u.username === username);
   if (found) return found.id;
-  const c = await req(admin, 'POST', '/api/users', { username, password: 'Test12345!', role: 'officer', branch_ids: [1] });
+  const c = await req(admin, 'POST', '/api/users', { username, password: 'Test12345!', role: 'officer', branch_ids: [ANY_BRANCH_ID] });
   return c.json?.user?.id ?? null;
 }
 const userAId = await ensureUser('zzofficera');
-const userBId = await ensureUser('zzofficerb');
-const A = await login('zzofficera', 'Test12345!');
+const userBId = await ensureUser('zzofficerb');const A = await login('zzofficera', 'Test12345!');
 const B = await login('zzofficerb', 'Test12345!');
 console.log('A role:', A.role, 'B role:', B.role);
 
@@ -64,7 +74,7 @@ async function ensureSalesman(name: string): Promise<number | null> {
   const list = await req(admin, 'GET', '/api/positions');
   const found = (list.json?.positions || []).find((p: any) => p.position_type === 'SALES' && String(p.name).trim().toLowerCase() === name.trim().toLowerCase());
   if (found) return found.id;
-  const p = await req(admin, 'POST', '/api/positions', { name, position_type: 'SALES', branch_ids: [1] });
+  const p = await req(admin, 'POST', '/api/positions', { name, position_type: 'SALES', branch_ids: [ANY_BRANCH_ID] });
   return p.json?.position?.id ?? null;
 }
 const victimPosId = await ensureSalesman('ZZVICTIM');

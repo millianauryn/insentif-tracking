@@ -39,14 +39,19 @@ export function documentsRoutes() {
       const where = wide ? sql`` : sql`WHERE d.owner_id = ${user.id}`;
       const total = (await row(sql`SELECT COUNT(*) c FROM incentive_documents d ${where}`))?.c;
       const limitSql = limit === null ? sql`` : sql`LIMIT ${limit} OFFSET ${offset}`;
-      // insentif_total NULL berarti gunakan auto-sum dari document_criteria_rows
-      const documents = await rows(sql`
-        SELECT d.*, COALESCE(d.insentif_total, COALESCE((SELECT SUM(c.incentive_amount) FROM document_criteria_rows c WHERE c.document_id = d.id), 0)) AS insentif_total,
-          (SELECT GROUP_CONCAT(DISTINCT p.name ORDER BY p.name SEPARATOR ',') FROM golongan_rows g JOIN principals p ON p.id = g.principal_id WHERE g.document_id = d.id) AS principal_names
-        FROM incentive_documents d ${where}
-        ORDER BY d.updated_at DESC ${limitSql}
-      `);
-      return { documents, total };
+      // insentif_total NULL berarti gunakan auto-sum dari document_criteria_rows.
+      // COUNT dan daftar berjalan paralel: diurutkan, masing-masing menunggu
+      // roundtrip penuh dan biaya endpoint jadi dua kali lipat.
+      const [totalRow, documents] = await Promise.all([
+        row(sql`SELECT COUNT(*) c FROM incentive_documents d ${where}`),
+        rows(sql`
+          SELECT d.*, COALESCE(d.insentif_total, COALESCE((SELECT SUM(c.incentive_amount) FROM document_criteria_rows c WHERE c.document_id = d.id), 0)) AS insentif_total,
+            (SELECT GROUP_CONCAT(DISTINCT p.name ORDER BY p.name SEPARATOR ',') FROM golongan_rows g JOIN principals p ON p.id = g.principal_id WHERE g.document_id = d.id) AS principal_names
+          FROM incentive_documents d ${where}
+          ORDER BY d.updated_at DESC ${limitSql}
+        `),
+      ]);
+      return { documents, total: Number(totalRow?.c || 0) };
     })
     // Ringkasan kriteria banyak dokumen dalam satu query (matriks Dashboard & grafik):
     // pengganti N request detail per dokumen yang berat (masing-masing berisi golongan).
@@ -610,9 +615,14 @@ async function getReadableDocument(user: AuthUser, id: unknown): Promise<any> {
 }
 
 export async function getDocument(id: unknown): Promise<any> {
-  const document = await row(sql`SELECT * FROM incentive_documents WHERE id = ${Number(id)}`);
+  // Dokumen, golongan, dan kriteria tidak saling bergantung: diambil paralel.
+  // Berurutan berarti empat roundtrip penuh untuk satu halaman detail.
+  const [document, golonganRows, criteriaRows] = await Promise.all([
+    row(sql`SELECT * FROM incentive_documents WHERE id = ${Number(id)}`),
+    rows(sql`SELECT * FROM golongan_rows WHERE document_id = ${Number(id)} ORDER BY sort_order, id`),
+    rows(sql`SELECT * FROM document_criteria_rows WHERE document_id = ${Number(id)} ORDER BY sort_order, id`),
+  ]);
   if (!document) return null;
-  const golonganRows = await rows(sql`SELECT * FROM golongan_rows WHERE document_id = ${Number(id)} ORDER BY sort_order, id`);
   const principalIds = [...new Set(golonganRows.map((r: any) => r.principal_id).filter(Boolean).map(Number))];
   const principalNames = principalIds.length
     ? (await rows(sql`SELECT name FROM principals WHERE id IN (${sql.join(principalIds.map((pid) => sql`${pid}`), sql`, `)}) ORDER BY name`)).map((r: any) => r.name)
@@ -621,7 +631,7 @@ export async function getDocument(id: unknown): Promise<any> {
     ...document,
     kwitansi: decodeKwitansi(document.kwitansi),
     golongan_rows: golonganRows,
-    criteria_rows: await rows(sql`SELECT * FROM document_criteria_rows WHERE document_id = ${Number(id)} ORDER BY sort_order, id`),
+    criteria_rows: criteriaRows,
     principal_names: principalNames.join(',') || null,
   };
 }
