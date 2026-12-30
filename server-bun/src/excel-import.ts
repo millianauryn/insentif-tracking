@@ -144,6 +144,9 @@ export type WorkbookSheet = ParsedIncentive & {
   spv_name: string;
   hidden: boolean;
   error?: string;
+  // Meta baris 1-10 file (WILAYAH/SALESMAN/PRODUK/BULAN) untuk bar informasi
+  // popup pemilih sheet; field tambahan, klien lama tetap jalan.
+  meta: Record<string, string>;
 };
 
 // Klasifikasi satu sheet: sales / spv / rekap, hidden ditandai.
@@ -160,10 +163,12 @@ export function classifyWorksheet(ws: ExcelJS.Worksheet): WorkbookSheet {
   try {
     const parsed = parseIncentiveSheet(ws);
     const type = isSpv ? 'spv' : (parsed.salesman ? 'sales' : 'rekap');
-    return { sheet: ws.name, type, spv_name: isSpv ? spvName : '', hidden, ...parsed };
+    // Meta baris 1-10 (WILAYAH/SALESMAN/PRODUK/BULAN) ikut dikirim untuk bar
+    // informasi di popup pemilih sheet; field baru, klien lama tetap jalan.
+    return { sheet: ws.name, type, spv_name: isSpv ? spvName : '', hidden, meta, ...parsed };
   } catch (err: any) {
     return {
-      sheet: ws.name, type: 'rekap' as const, spv_name: '', hidden,
+      sheet: ws.name, type: 'rekap' as const, spv_name: '', hidden, meta,
       salesman: '', wilayah: '', product: '', period: '',
       golongan_rows: [], criteria_rows: [], insentif_total: null,
       error: err?.message || 'Gagal membaca sheet',

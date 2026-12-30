@@ -1,5 +1,8 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { PanelLeft, Loader2 } from 'lucide-react';
 import { Button } from '../components/ui/button';
+import { useToast } from '../components/Toast';
 import { fmtMoney0 } from '../lib/format';
 
 // Huruf kolom Excel dari indeks (1->A, 27->AA).
@@ -15,25 +18,231 @@ const previewCellText = (cell) => {
   if (!cell || typeof cell.n !== 'number') return cell?.v || '';
   const fmt = cell.fmt || '';
   if (fmt.includes('%')) return `${Math.round(cell.n * 100)}%`;
-  if (/#,##0|,##0|#,##0/.test(fmt)) return new Intl.NumberFormat('id-ID', { maximumFractionDigits: 0 }).format(Math.round(cell.n));
+  if (/#,##0/.test(fmt)) return new Intl.NumberFormat('id-ID', { maximumFractionDigits: 0 }).format(Math.round(cell.n));
   return new Intl.NumberFormat('id-ID', { maximumFractionDigits: 2 }).format(cell.n);
 };
 
-// Popup pemilih sheet Excel: daftar sheet | preview grid | hasil import (50/25/25).
-export default function SheetPickerModal({
-  open,
-  parsedSheets, isSalesSheet, isImportableSheet, selectedSheets, toggleSheet, onImportExcel, handleLoadSheet,
-  previewSheet, setPreviewSheet, previewCache, previewLoading, previewError,
-  showPreview, setShowPreview, closePicker, duplicateGroups,
-  leftPct, midPct, startResize, splitterKey, resetSplitter, pickerBodyRef,
+const TOTAL_RE = /^T\s*O\s*T\s*A\s*L/i;
+const cellOf = (row, col) => row.cells.find((c) => c.col === col);
+const cellNum = (row, col) => cellOf(row, col)?.n ?? null;
+const cellTextOf = (row, col) => (cellOf(row, col)?.v || '').trim();
+
+// Status golongan mengikuti aturan aplikasi (golonganStats): target > 0 dan
+// capaian >= target = Tercapai, capaian di bawahnya = Gugur. Kata di kolom KET
+// dipakai sebagai cadangan bila angkanya tidak ada.
+function statusOfGolongan(row) {
+  if (row.total) return 'total';
+  if (row.target > 0) return row.tercapai >= row.target ? 'tercapai' : 'gugur';
+  if (/gugur/i.test(row.ket)) return 'gugur';
+  if (/tercapai/i.test(row.ket)) return 'tercapai';
+  return '';
+}
+
+// Baris tabel golongan dari grid preview: diawali header GOLONGAN, berakhir
+// sebelum spacer / seksi KRITERIA. Kolom A label, B target, C tercapai,
+// D persen (pecahan), E KET.
+function golonganRowsFrom(previewRows) {
+  const headerIdx = previewRows.findIndex((r) => /GOLONGAN/i.test(cellTextOf(r, 1)));
+  if (headerIdx < 0) return [];
+  const out = [];
+  for (let i = headerIdx + 1; i < previewRows.length; i += 1) {
+    const row = previewRows[i];
+    if (row.spacer) break;
+    if (/KRITERIA/i.test(cellTextOf(row, 1))) break;
+    const label = cellTextOf(row, 1);
+    // Header kolom bisa muncul dua lapis (judul seksi + header berisi angka
+    // kosong); baris murni bernama GOLONGAN bukan data, buang.
+    if (!label || /^GOLONGAN$/i.test(label)) continue;
+    out.push({
+      r: row.r,
+      label,
+      target: cellNum(row, 2),
+      tercapai: cellNum(row, 3),
+      pct: cellNum(row, 4),
+      ket: cellTextOf(row, 5),
+      total: TOTAL_RE.test(label),
+    });
+  }
+  return out;
+}
+
+function Skel() {
+  return (
+    <div className="space-y-2 p-3" aria-label="Memuat preview sheet">
+      {[92, 78, 85, 60, 88, 72, 66].map((w, i) => (
+        <div key={i} className="spm-skel" style={{ width: `${w}%` }} />
+      ))}
+    </div>
+  );
+}
+
+function FilterPills({ options, value, onChange, label }) {
+  return (
+    <div className="flex min-w-0 items-center gap-1 overflow-x-auto" role="group" aria-label={label}>
+      {options.map((opt) => (
+        <button
+          key={opt.id}
+          type="button"
+          className={`filter-chip cursor-pointer whitespace-nowrap ${value === opt.id ? ' is-on' : ''}`}
+          aria-pressed={value === opt.id}
+          onClick={() => onChange(opt.id)}
+        >
+          {opt.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function StatusPill({ status }) {
+  if (status === 'total') return null;
+  if (status === 'tercapai') {
+    return <span className="status-pill success sm"><span className="sr-only">Status: </span>Tercapai</span>;
+  }
+  if (status === 'gugur') {
+    return <span className="status-pill danger sm"><span className="sr-only">Status: </span>Gugur</span>;
+  }
+  return <span className="text-[11px] text-[var(--grey)]">-</span>;
+}
+
+// Popup pemilih sheet Excel, layout master-detail: daftar sheet di kiri
+// (bisa dilipat), preview sheet aktif di kanan, hasil import di tab sendiri.
+// Wrapper tanpa hook supaya merender null saat tertutup tidak butuh konteks
+// Router/Toast; seluruh hook hidup di Inner yang hanya ter-remount saat buka.
+export default function SheetPickerModal(props) {
+  if (!props.open) return null;
+  return <SheetPickerModalInner {...props} />;
+}
+
+function SheetPickerModalInner({
+  parsedSheets, isSalesSheet, isImportableSheet, selectedSheets, toggleSheet, onSetSelection,
+  onImportExcel, handleLoadSheet,
+  previewSheet, setPreviewSheet, previewCache, previewLoading, previewError, onRetryPreview,
+  closePicker,
   importReport, overwriteSheets, toggleOverwrite, importing,
   handleImportSelected, handleOverwriteAll, onImportSheets,
 }) {
+  const navigate = useNavigate();
+  const toast = useToast();
   const modalRef = useRef(null);
+  const bannerRef = useRef(null);
+  const [view, setView] = useState('pick');
+  const [sidebarOpen, setSidebarOpen] = useState(() => typeof window === 'undefined' || window.matchMedia('(min-width: 768px)').matches);
+  const [sheetQuery, setSheetQuery] = useState('');
+  const [sheetFilter, setSheetFilter] = useState('all');
+  const [previewMode, setPreviewMode] = useState('tabel');
+  const [golQuery, setGolQuery] = useState('');
+  const [golFilter, setGolFilter] = useState('all');
+  const [reportQuery, setReportQuery] = useState('');
+  const [reportFilter, setReportFilter] = useState('all');
+
+  const salesCount = parsedSheets.filter(isSalesSheet).length;
+  const spvCount = parsedSheets.filter((s) => s.type === 'spv').length;
+  const importableCount = parsedSheets.filter(isImportableSheet).length;
+  const activeSheet = parsedSheets.find((s) => s.sheet === previewSheet) || null;
+
+  // Seluruh pasangan konflik (nama orang + periode sama), tidak tergantung
+  // pilihan centang, supaya banner bisa menawarkan pemenang sebelum import.
+  const conflictGroups = useMemo(() => {
+    const groups = new Map();
+    for (const s of parsedSheets) {
+      if (!isImportableSheet(s)) continue;
+      const person = s.type === 'spv' ? `SPV:${s.spv_name || ''}` : (s.salesman || '');
+      const key = `${person}|${s.period || ''}`;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(s);
+    }
+    return [...groups.values()].filter((g) => g.length > 1);
+  }, [parsedSheets, isImportableSheet]);
+
+  const conflictedSheets = useMemo(() => new Set(conflictGroups.flatMap((g) => g.map((s) => s.sheet))), [conflictGroups]);
+  // Konflik yang dua-duanya tercentang: import hanya memakai salah satu, jadi
+  // ini peringatan aktif di footer, bukan sekadar informasi.
+  const activeConflicts = conflictGroups.filter((g) => g.filter((s) => selectedSheets.has(s.sheet)).length > 1);
+
+  const pickWinner = (group, winner) => {
+    const next = new Set(selectedSheets);
+    for (const s of group) {
+      if (s.sheet === winner) next.add(s.sheet);
+      else next.delete(s.sheet);
+    }
+    onSetSelection(next);
+  };
+
+  const jumpToConflicts = () => {
+    setView('pick');
+    bannerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const visibleSheets = useMemo(() => {
+    const q = sheetQuery.trim().toLowerCase();
+    return parsedSheets.filter((s) => {
+      if (q && !`${s.sheet} ${s.salesman || ''} ${s.spv_name || ''}`.toLowerCase().includes(q)) return false;
+      if (sheetFilter === 'sales') return s.type === 'sales';
+      if (sheetFilter === 'spv') return s.type === 'spv';
+      if (sheetFilter === 'konflik') return conflictedSheets.has(s.sheet);
+      if (sheetFilter === 'diabaikan') return !isImportableSheet(s);
+      return true;
+    });
+  }, [parsedSheets, sheetQuery, sheetFilter, conflictedSheets, isImportableSheet]);
+
+  const previewRows = previewCache.get(previewSheet) || [];
+  const tableRows = useMemo(() => golonganRowsFrom(previewRows), [previewRows]);
+  const totalCards = tableRows.filter((r) => r.total);
+  const visibleTableRows = useMemo(() => {
+    const q = golQuery.trim().toLowerCase();
+    return tableRows.filter((r) => {
+      if (q && !r.label.toLowerCase().includes(q)) return false;
+      const st = statusOfGolongan(r);
+      if (golFilter === 'tercapai') return st === 'tercapai';
+      if (golFilter === 'gugur') return st === 'gugur';
+      if (golFilter === 'total') return r.total;
+      return true;
+    });
+  }, [tableRows, golQuery, golFilter]);
+
+  const failedCount = importReport.filter((r) => r.action === 'failed').length;
+  const sheetType = (name) => parsedSheets.find((p) => p.sheet === name)?.type;
+  const visibleReport = useMemo(() => {
+    const q = reportQuery.trim().toLowerCase();
+    return importReport.filter((r) => {
+      if (q && !`${r.sheet}`.toLowerCase().includes(q)) return false;
+      if (reportFilter === 'gagal') return r.action === 'failed';
+      if (reportFilter === 'sales') return sheetType(r.sheet) === 'sales';
+      if (reportFilter === 'spv') return sheetType(r.sheet) === 'spv';
+      if (reportFilter === 'sukses') return r.action === 'created' || r.action === 'overwritten';
+      return true;
+    });
+  }, [importReport, reportQuery, reportFilter, parsedSheets]);
+
+  const copyFailedNames = async () => {
+    const failed = importReport.filter((r) => r.action === 'failed');
+    const names = [...new Set(failed.map((r) => {
+      const s = parsedSheets.find((p) => p.sheet === r.sheet);
+      return s?.salesman || s?.spv_name || r.sheet;
+    }))];
+    if (!names.length) {
+      toast('info', 'Tidak ada sheet yang gagal.');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(names.join('\n'));
+      toast('success', `${names.length} nama gagal tersalin ke clipboard.`);
+    } catch {
+      toast('error', 'Clipboard tidak tersedia di browser ini.');
+    }
+  };
+
+  // Selesai import: tampilkan hasilnya langsung; popup tetap menutup dirinya
+  // bila bersih (logika di Documents.jsx tidak berubah).
+  useEffect(() => {
+    if (importReport.length > 0) setView('report');
+  }, [importReport]);
+
   // Focus trap: Tab berputar di dalam dialog; fokus awal ke elemen pertama,
   // dikembalikan ke pemicu saat dialog ditutup.
   useEffect(() => {
-    if (!open || !modalRef.current) return undefined;
+    if (!modalRef.current) return undefined;
     const modal = modalRef.current;
     const previouslyFocused = document.activeElement;
     const focusables = () => [...modal.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabIndex]:not([tabIndex="-1"])')]
@@ -54,250 +263,558 @@ export default function SheetPickerModal({
       modal.removeEventListener('keydown', onKey);
       if (previouslyFocused && typeof previouslyFocused.focus === 'function') previouslyFocused.focus();
     };
-  }, [open]);
-  if (!open) return null;
+  }, []);
+
+  const meta = activeSheet?.meta || {};
+  const metaChips = [
+    ['WILAYAH', meta.WILAYAH || activeSheet?.wilayah],
+    [activeSheet?.type === 'spv' ? 'NAMA PEJABAT' : 'SALESMAN', activeSheet?.type === 'spv' ? (activeSheet?.spv_name || meta['NAMA PEJABAT']) : (meta.SALESMAN || activeSheet?.salesman)],
+    ['PRODUK', meta.PRODUK || activeSheet?.product],
+    ['BULAN', meta.BULAN || activeSheet?.period],
+  ].filter(([, v]) => v);
+
+  const reportMetrics = [
+    ['Dibuat', importReport.filter((r) => r.action === 'created').length],
+    ['Ditimpa', importReport.filter((r) => r.action === 'overwritten').length],
+    ['Dilewati', importReport.filter((r) => r.action === 'skipped').length],
+    ['Gagal', failedCount],
+  ];
+
   return (
-          <div
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm"
-            onClick={closePicker}
-            role="dialog"
-            aria-modal="true"
-            aria-label="Pilih sheet Excel"
-          >
-            <div
-              ref={modalRef}
-              className="flex max-h-[90vh] w-full max-w-[1400px] flex-col overflow-hidden rounded-2xl bg-white shadow-xl"
-              onClick={(e) => e.stopPropagation()}
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-0 backdrop-blur-sm md:p-4"
+      onClick={closePicker}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Pilih sheet Excel"
+    >
+      <div
+        ref={modalRef}
+        // Source Sans 3 diminta pemilik untuk popup ini; angka memakai
+        // tabular-nums (kelas tnum) agar kolom sejajar.
+        style={{ fontFamily: "'Source Sans 3', Inter, ui-sans-serif, system-ui, sans-serif" }}
+        className="relative flex h-[92vh] w-full max-w-[1280px] flex-col overflow-hidden rounded-none bg-white text-[var(--ink)] shadow-xl md:h-[90vh] md:max-h-[860px] md:w-[96vw] md:rounded-xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* ---------- Header ---------- */}
+        <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-[var(--line)] px-3 py-2.5 md:px-4">
+          <h2 className="text-[16px] font-semibold">Pilih Sheet Excel</h2>
+          <p className="min-w-0 flex-1 text-[11.5px] text-[var(--grey)]">
+            <strong className="text-[var(--ink)] tnum">{salesCount} sheet sales</strong>
+            {spvCount > 0 && <> · <strong className="text-[var(--ink)] tnum">{spvCount} sheet SPV</strong></>}
+            {' '}terdeteksi dari <span className="tnum">{parsedSheets.length}</span> sheet.
+          </p>
+          <div className="flex items-center gap-1.5" role="tablist" aria-label="Tampilan popup">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={view === 'pick'}
+              className={`seg-btn cursor-pointer ${view === 'pick' ? 'is-on' : ''}`}
+              onClick={() => setView('pick')}
             >
-              <div className="flex flex-wrap items-center gap-2 border-b border-[var(--line)] p-4">
-                <h2 className="text-[16px] font-semibold text-[var(--ink)]">Pilih Sheet Excel</h2>
-                <p className="text-[11.5px] text-[var(--ink-2)]">
-                  <strong>{parsedSheets.filter(isSalesSheet).length} sheet sales</strong>
-                  {parsedSheets.filter((s) => s.type === 'spv').length > 0 && (
-                    <> · <strong>{parsedSheets.filter((s) => s.type === 'spv').length} sheet SPV</strong></>
+              Pilih &amp; Preview
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={view === 'report'}
+              className={`seg-btn cursor-pointer ${view === 'report' ? 'is-on' : ''}`}
+              onClick={() => setView('report')}
+            >
+              Hasil Import
+              {importReport.length > 0 && (
+                <span className={`ml-1.5 rounded-full px-1.5 py-px text-[10px] font-bold tnum ${failedCount > 0 ? 'bg-[var(--danger-soft)] text-[var(--danger)]' : 'bg-[var(--green-soft)] text-[#0b6b4b]'}`}>
+                  {failedCount > 0 ? `${failedCount} gagal` : `${importReport.length} selesai`}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              className="icon-button cursor-pointer"
+              aria-label={sidebarOpen ? 'Sembunyikan daftar sheet' : 'Tampilkan daftar sheet'}
+              aria-expanded={sidebarOpen}
+              title={sidebarOpen ? 'Sembunyikan daftar sheet' : 'Tampilkan daftar sheet'}
+              onClick={() => setSidebarOpen((v) => !v)}
+            >
+              <PanelLeft size={17} />
+            </button>
+            <button type="button" className="icon-button cursor-pointer" onClick={closePicker} aria-label="Tutup">✕</button>
+          </div>
+        </div>
+
+        {view === 'pick' && conflictGroups.length > 0 && (
+          <div ref={bannerRef} className="shrink-0 border-b border-[var(--line)] bg-[var(--bg)] px-3 py-2 md:px-4" role="alert">
+            <p className="text-[12px] font-semibold text-[var(--ink)]">
+              Nama sales/SPV sama muncul lebih dari satu kali ({conflictGroups.length} pasang konflik).
+            </p>
+            <p className="mt-0.5 text-[11px] text-[var(--grey)]">
+              Import hanya memakai satu sheet per sales/SPV per periode. Pilih pemenangnya di bawah, atau impor keduanya lalu gunakan Timpa setelah import pertama.
+            </p>
+            <div className="mt-1.5 flex flex-col gap-1.5">
+              {conflictGroups.map((group) => (
+                <div key={group[0].sheet} className="flex flex-wrap items-stretch gap-1.5 rounded-lg border border-[var(--line)] bg-white p-1.5">
+                  {group.map((s) => {
+                    const isWinner = selectedSheets.has(s.sheet) && group.filter((x) => selectedSheets.has(x.sheet)).length === 1;
+                    return (
+                      <button
+                        key={s.sheet}
+                        type="button"
+                        onClick={() => pickWinner(group, s.sheet)}
+                        className={`flex min-w-[150px] flex-1 cursor-pointer items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-left text-[11.5px] transition-colors ${
+                          isWinner ? 'border-[var(--primary)] bg-[var(--green-soft)]' : 'border-[var(--line)] bg-white hover:bg-[var(--bg)]'
+                        }`}
+                        aria-pressed={selectedSheets.has(s.sheet)}
+                      >
+                        <span className="min-w-0">
+                          <span className="block truncate font-semibold text-[var(--ink)]">{s.sheet}</span>
+                          <span className="block truncate text-[10.5px] text-[var(--grey)] tnum">
+                            Rp {fmtMoney0(s.insentif_total)} · {s.golongan_count ?? '?'} baris
+                          </span>
+                        </span>
+                        <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold ${isWinner ? 'bg-[var(--primary)] text-white' : 'bg-[var(--bg)] text-[var(--grey)]'}`}>
+                          {isWinner ? 'Dipilih' : 'Pilih ini'}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* ---------- Body ---------- */}
+        <div className="relative flex min-h-0 flex-1 overflow-hidden">
+          {/* Backdrop drawer mobile */}
+          {sidebarOpen && (
+            <div
+              className="absolute inset-0 z-20 bg-black/30 md:hidden"
+              onClick={() => setSidebarOpen(false)}
+              aria-hidden="true"
+            />
+          )}
+
+          {/* Sidebar daftar sheet */}
+          <aside
+            className={`absolute inset-y-0 left-0 z-30 flex w-[300px] shrink-0 flex-col border-r border-[var(--line)] bg-white transition-[width,transform] duration-200 md:static md:z-auto md:translate-y-0 md:overflow-hidden ${
+              sidebarOpen ? 'translate-x-0 md:w-[300px]' : '-translate-x-full md:w-0 md:translate-x-0'
+            }`}
+            aria-label="Daftar sheet"
+          >
+            <div className="shrink-0 space-y-1.5 border-b border-[var(--line)] p-2">
+              <input
+                type="search"
+                className="input w-full"
+                placeholder="Cari nama sheet / salesman..."
+                value={sheetQuery}
+                onChange={(e) => setSheetQuery(e.target.value)}
+                aria-label="Cari nama sheet atau salesman"
+              />
+              <FilterPills
+                label="Filter daftar sheet"
+                value={sheetFilter}
+                onChange={setSheetFilter}
+                options={[
+                  { id: 'all', label: 'Semua' },
+                  { id: 'sales', label: 'Sales' },
+                  { id: 'spv', label: 'SPV' },
+                  { id: 'konflik', label: 'Konflik' },
+                  { id: 'diabaikan', label: 'Diabaikan' },
+                ]}
+              />
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  className="button secondary flex-1 cursor-pointer px-2 py-1 text-[11px]"
+                  onClick={() => onSetSelection(new Set(parsedSheets.filter(isImportableSheet).map((s) => s.sheet)))}
+                >
+                  Pilih Valid
+                </button>
+                <button
+                  type="button"
+                  className="button secondary flex-1 cursor-pointer px-2 py-1 text-[11px]"
+                  onClick={() => onSetSelection(new Set())}
+                >
+                  Kosongkan
+                </button>
+              </div>
+            </div>
+            <ul className="min-h-0 flex-1 divide-y divide-[var(--line)] overflow-y-auto">
+              {visibleSheets.length === 0 && (
+                <li className="px-3 py-4 text-center text-[11.5px] text-[var(--grey)]">
+                  Tidak ada sheet yang cocok dengan pencarian atau filter.
+                </li>
+              )}
+              {visibleSheets.map((s) => {
+                const active = previewSheet === s.sheet;
+                const disabled = !isImportableSheet(s);
+                return (
+                  <li key={s.sheet} className={`flex items-center gap-2 px-2 py-1.5 ${active ? 'bg-[var(--green-soft)]' : ''}`}>
+                    <input
+                      type="checkbox"
+                      checked={selectedSheets.has(s.sheet)}
+                      disabled={disabled}
+                      onChange={(e) => toggleSheet(s.sheet, e.target.checked)}
+                      className="mt-0.5 h-3.5 w-3.5 cursor-pointer accent-[var(--primary)] disabled:cursor-not-allowed"
+                      aria-label={`Pilih sheet ${s.sheet}`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setPreviewSheet(s.sheet)}
+                      aria-current={active ? 'true' : undefined}
+                      className="min-w-0 flex-1 cursor-pointer text-left"
+                    >
+                      <span className={`block truncate text-[12px] ${active ? 'font-bold text-[var(--ink)]' : 'font-medium text-[var(--ink)]'}`} title={s.sheet}>{s.sheet}</span>
+                      <span className="block truncate text-[10.5px] text-[var(--grey)]">
+                        {s.type === 'spv' ? (s.spv_name || 'SPV') : (s.salesman || '-')}
+                        {s.period ? ` · ${s.period}` : ''}
+                      </span>
+                    </button>
+                    <span className="flex shrink-0 flex-col items-end gap-0.5">
+                      {s.type === 'spv' && <span className="rounded bg-[var(--bg)] px-1.5 py-px text-[9.5px] font-bold text-[var(--grey)]">SPV</span>}
+                      {conflictedSheets.has(s.sheet) && <span className="rounded bg-[#FFF7E6] px-1.5 py-px text-[9.5px] font-bold text-[#92600A]">Konflik</span>}
+                      {s.error && <span className="rounded bg-[var(--danger-soft)] px-1.5 py-px text-[9.5px] font-bold text-[var(--danger)]">Gagal</span>}
+                      {disabled && !s.error && <span className="rounded bg-[var(--bg)] px-1.5 py-px text-[9.5px] font-bold text-[var(--grey)]">Diabaikan</span>}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          </aside>
+
+          {/* Area utama: preview (tab Pilih & Preview) */}
+          {view === 'pick' && (
+            <section className="flex min-h-0 min-w-0 flex-1 flex-col" aria-label="Preview sheet">
+              <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-[var(--line)] px-3 py-2">
+                <span className="min-w-0 truncate text-[13px] font-bold">{previewSheet || 'Belum ada sheet dipilih'}</span>
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[10.5px] text-[var(--grey)]">
+                  {metaChips.map(([label, value]) => (
+                    <span key={label} className="whitespace-nowrap rounded bg-[var(--bg)] px-1.5 py-px">
+                      <strong className="font-semibold text-[var(--ink-2)]">{label}:</strong> {value}
+                    </span>
+                  ))}
+                </div>
+                <div className="ml-auto flex shrink-0 items-center gap-1.5">
+                  <div className="seg" role="group" aria-label="Mode tampilan preview">
+                    <button type="button" className={`seg-btn cursor-pointer ${previewMode === 'tabel' ? 'is-on' : ''}`} aria-pressed={previewMode === 'tabel'} onClick={() => setPreviewMode('tabel')}>Tabel</button>
+                    <button type="button" className={`seg-btn cursor-pointer ${previewMode === 'grid' ? 'is-on' : ''}`} aria-pressed={previewMode === 'grid'} onClick={() => setPreviewMode('grid')}>Grid A–E</button>
+                  </div>
+                  {activeSheet && isSalesSheet(activeSheet) && onImportExcel && (
+                    <button
+                      type="button"
+                      className="button secondary cursor-pointer px-2 py-1 text-[11px]"
+                      onClick={() => handleLoadSheet(activeSheet)}
+                    >
+                      Muat ke Form
+                    </button>
                   )}
-                  {' '}terdeteksi dari {parsedSheets.length} sheet.
-                </p>
-                <div className="ml-auto flex items-center gap-2">
-                  <button
-                    type="button"
-                    className="text-button"
-                    aria-pressed={showPreview}
-                    onClick={() => setShowPreview((v) => !v)}
-                  >
-                    Preview: {showPreview ? 'Tampil' : 'Sembunyi'}
-                  </button>
-                  <button type="button" className="text-button" onClick={closePicker} aria-label="Tutup">✕</button>
                 </div>
               </div>
-              {duplicateGroups.length > 0 && (
-                <div className="border-b border-[var(--line)] bg-[var(--bg)] px-4 py-2 text-[11.5px] text-[var(--ink)]" role="alert">
-                  <strong>Nama sales sama muncul lebih dari satu kali.</strong>{' '}
-                  {duplicateGroups.map((g) => (
-                    <span key={g[0].salesman + g[0].period} className="mr-3 whitespace-nowrap">
-                      {g.map((s) => `${s.sheet} (Rp ${fmtMoney0(s.insentif_total)}, ${s.golongan_count ?? '?'} baris)`).join(' vs ')}
-                    </span>
-                  ))}{' '}
-                  Import hanya satu sheet per sales; sisanya dilewati. Hilangkan centang sheet yang tidak dipakai, atau pilih pemenangnya lewat Timpa setelah import pertama.
+
+              {previewSheet && (
+                <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-[var(--line)] bg-[var(--bg)] px-3 py-1.5">
+                  <input
+                    type="search"
+                    className="input h-[26px] w-[170px] px-2 text-[11.5px]"
+                    placeholder="Cari nama golongan..."
+                    value={golQuery}
+                    onChange={(e) => setGolQuery(e.target.value)}
+                    aria-label="Cari nama golongan"
+                  />
+                  <FilterPills
+                    label="Filter baris golongan"
+                    value={golFilter}
+                    onChange={setGolFilter}
+                    options={[
+                      { id: 'all', label: 'Semua' },
+                      { id: 'tercapai', label: 'Tercapai' },
+                      { id: 'gugur', label: 'Gugur' },
+                      { id: 'total', label: 'Total Principal' },
+                    ]}
+                  />
                 </div>
               )}
-              <div
-                className="grid min-h-0 flex-1"
-                ref={pickerBodyRef}
-                style={{ gridTemplateColumns: showPreview ? `${leftPct}fr 10px ${midPct}fr 10px ${100 - leftPct - midPct}fr` : `${leftPct}fr 10px ${100 - leftPct}fr` }}
-              >
-                <div className="min-w-0 overflow-y-auto">
-                  <table className="data-table w-full">
-                    <thead>
-                      <tr>
-                        <th className="w-[34px]" aria-label="Pilih" />
-                        <th>Sheet</th>
-                        <th>Sales</th>
-                        <th>Periode</th>
-                        <th className="right">Total Insentif</th>
-                        <th>Status</th>
-                        <th aria-label="Aksi" />
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {parsedSheets.map((s) => (
-                        <tr
-                          key={s.sheet}
-                          onClick={() => setPreviewSheet(s.sheet)}
-                          className={previewSheet === s.sheet ? 'cursor-pointer bg-[var(--bg)]' : 'cursor-pointer'}
-                        >
-                          <td>
-                            <input
-                              type="checkbox"
-                              checked={selectedSheets.has(s.sheet)}
-                              disabled={!isImportableSheet(s)}
-                              onChange={(e) => toggleSheet(s.sheet, e.target.checked)}
-                              style={{ width: 14, height: 14, minHeight: 0, padding: 0 }}
-                              aria-label={`Pilih sheet ${s.sheet}`}
-                              className="accent-[var(--primary)]"
-                            />
-                          </td>
-                          <td className="cell-main">{s.sheet}</td>
-                          <td>{s.type === 'spv' ? (s.spv_name || '-') : (s.salesman || '-')}</td>
-                          <td>{s.period || '-'}</td>
-                          <td className="num right">{s.insentif_total != null ? fmtMoney0(s.insentif_total) : '-'}</td>
-                          <td className="text-[11px] text-[var(--ink-2)]">
-                            {s.hidden ? 'Hidden' : s.error ? 'Error' : s.type}
-                          </td>
-                          <td>
-                            {isSalesSheet(s) && onImportExcel && (
-                              <button type="button" className="text-button" onClick={(e) => { e.stopPropagation(); handleLoadSheet(s); }}>Muat</button>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-                <div
-                  role="separator"
-                  aria-orientation="vertical"
-                  aria-label="Ubah ukuran kolom daftar sheet"
-                  title="Geser untuk mengubah lebar kolom (klik dua kali untuk atur ulang 50/25/25)"
-                  tabIndex={0}
-                  onPointerDown={startResize('left')}
-                  onKeyDown={splitterKey('left')}
-                  onDoubleClick={resetSplitter}
-                  className="w-[10px] cursor-col-resize touch-none bg-[var(--line)] hover:bg-[var(--primary)]"
-                />
-                {showPreview && (
-                  <>
-                    <div className="flex min-w-0 flex-col">
-                    <div className="border-b border-[var(--line)] bg-[var(--bg)] px-3 py-2 text-[11.5px] font-semibold text-[var(--ink)]">
-                      {previewSheet || '-'}
-                    </div>
-                    <div className="min-h-0 flex-1 overflow-auto">
-                      {previewLoading ? (
-                        <p className="p-3 text-[11.5px] text-[var(--ink-2)]">Memuat preview...</p>
-                      ) : previewError ? (
-                        <p className="form-error p-3" role="alert">{previewError}</p>
-                      ) : (previewCache.get(previewSheet) || []).length ? (
-                        <table style={{ borderCollapse: 'collapse', fontSize: 11 }}>
+
+              <div className="min-h-0 flex-1 overflow-auto">
+                {!previewSheet ? (
+                  <p className="p-4 text-[12px] text-[var(--grey)]">Pilih sheet dari daftar kiri untuk melihat preview isinya.</p>
+                ) : previewLoading ? (
+                  <Skel />
+                ) : previewError ? (
+                  <div className="space-y-2 p-4" role="alert">
+                    <p className="form-error">Preview sheet gagal dimuat: {previewError}</p>
+                    <button type="button" className="button secondary cursor-pointer px-2 py-1 text-[11px]" onClick={onRetryPreview}>Coba lagi</button>
+                  </div>
+                ) : previewMode === 'tabel' ? (
+                  <div className="space-y-3 p-3">
+                    {totalCards.length > 0 && (
+                      <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(190px, 1fr))` }}>
+                        {totalCards.map((c) => {
+                          const pct = c.target > 0 ? Math.round((c.tercapai / c.target) * 100) : null;
+                          return (
+                            <div key={c.r} className="rounded-lg border border-[var(--line)] bg-white p-2.5">
+                              <p className="truncate text-[11.5px] font-bold" title={c.label}>{c.label}</p>
+                              <p className="mt-1 text-[11px] text-[var(--grey)] tnum">Target Rp {fmtMoney0(c.target)}</p>
+                              <p className="text-[13px] font-semibold tnum">Rp {fmtMoney0(c.tercapai)}</p>
+                              <div className="mt-1.5 flex items-center gap-1.5">
+                                <div className="h-1.5 flex-1 overflow-hidden rounded bg-[var(--bg)]">
+                                  <div
+                                    className="h-full rounded bg-[var(--primary)]"
+                                    style={{ width: `${pct == null ? 0 : Math.max(0, Math.min(100, pct))}%` }}
+                                  />
+                                </div>
+                                <span className="w-11 text-right text-[11px] font-semibold tnum">{pct == null ? '-' : `${pct}%`}</span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                    {visibleTableRows.length > 0 ? (
+                      <div className="table-wrap">
+                        <table className="data-table w-full">
                           <thead>
                             <tr>
-                              <th style={{ border: '1px solid var(--line)', background: 'var(--bg)', padding: '2px 6px', position: 'sticky', left: 0, zIndex: 1 }} />
-                              {[...new Set((previewCache.get(previewSheet) || []).flatMap((r) => r.cells.map((c) => c.col || 0)))].filter(Boolean).sort((a, b) => a - b).map((col) => (
-                                <th key={col} style={{ border: '1px solid var(--line)', background: 'var(--bg)', padding: '2px 6px', fontWeight: 600, color: 'var(--ink-2)' }}>
-                                  {colLetter(col)}
-                                </th>
-                              ))}
+                              <th>Golongan</th>
+                              <th className="right">Target</th>
+                              <th className="right">Tercapai (Rp.)</th>
+                              <th className="right">Tercapai (%)</th>
+                              <th>KET / Status</th>
                             </tr>
                           </thead>
                           <tbody>
-                            {(previewCache.get(previewSheet) || []).map((row) => (
-                              <tr key={row.r}>
-                                <th style={{ border: '1px solid var(--line)', background: 'var(--bg)', padding: '2px 6px', fontWeight: 600, color: 'var(--ink-2)', textAlign: 'right', position: 'sticky', left: 0, zIndex: 1 }}>{row.r}</th>
-                                {row.cells.map((cell, ci) => (
-                                  <td
-                                    key={ci}
-                                    title={cell.v || undefined}
-                                    style={{
-                                      border: '1px solid var(--line)', padding: '2px 6px', whiteSpace: 'nowrap',
-                                      maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis',
-                                      ...(cell.c ? { backgroundColor: cell.c } : {}),
-                                    }}
-                                  >
-                                    {row.spacer ? '\u00A0' : previewCellText(cell)}
+                            {visibleTableRows.map((r) => {
+                              const st = statusOfGolongan(r);
+                              const pct = r.pct != null ? Math.round(r.pct * 100) : (r.target > 0 ? Math.round((r.tercapai / r.target) * 100) : null);
+                              return (
+                                <tr key={r.r} className={r.total ? 'spm-totalrow' : ''}>
+                                  <td className="cell-main" title={r.label}>{r.label}</td>
+                                  <td className="num right tnum">{fmtMoney0(r.target)}</td>
+                                  <td className="num right tnum">{fmtMoney0(r.tercapai)}</td>
+                                  <td className="num right tnum">{pct == null ? '-' : `${pct}%`}</td>
+                                  <td>
+                                    <span className="inline-flex flex-wrap items-center gap-1.5">
+                                      <StatusPill status={st} />
+                                      {r.ket && !/^(tercapai|gugur)$/i.test(r.ket) && (
+                                        <span className="text-[11px] text-[var(--grey)]" title={r.ket}>{r.ket}</span>
+                                      )}
+                                    </span>
                                   </td>
-                                ))}
-                              </tr>
-                            ))}
+                                </tr>
+                              );
+                            })}
                           </tbody>
                         </table>
-                      ) : (
-                        <p className="p-3 text-[11.5px] text-[var(--ink-2)]">Klik baris sheet untuk melihat preview.</p>
+                      </div>
+                    ) : (
+                      <p className="py-2 text-center text-[12px] text-[var(--grey)]">
+                        Tidak ada baris golongan yang cocok. Sheet ini mungkin bukan tabel golongan, coba mode Grid A–E.
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <div className="spm-gridwrap">
+                    <table className="spm-grid">
+                      <thead>
+                        <tr>
+                          <th className="rownum tnum" aria-label="Nomor baris">#</th>
+                          {['A', 'B', 'C', 'D', 'E'].map((l) => <th key={l}>{l}</th>)}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {previewRows.length === 0 && (
+                          <tr><td colSpan={6} className="text-center text-[var(--grey)]">Sheet ini tidak punya baris yang bisa dipratinjau.</td></tr>
+                        )}
+                        {previewRows.map((row, i) => {
+                          const gaps = i > 0 ? row.r - previewRows[i - 1].r - 1 : 0;
+                          return (
+                            <RowGroup key={`${row.r}-${i}`} row={row} gaps={gaps} />
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </section>
+          )}
+
+          {/* Area utama: hasil import (tab Hasil Import) */}
+          {view === 'report' && (
+            <section className="flex min-h-0 min-w-0 flex-1 flex-col" aria-label="Hasil import">
+              <div className="grid shrink-0 grid-cols-4 border-b border-[var(--line)]">
+                {reportMetrics.map(([label, n]) => (
+                  <div key={label} className={`border-r border-[var(--line)] px-3 py-2 last:border-r-0 ${label === 'Gagal' && n > 0 ? 'bg-[var(--danger-soft)]' : ''}`}>
+                    <p className="text-[10.5px] font-semibold text-[var(--grey)]">{label}</p>
+                    <p className={`text-[17px] font-bold tnum ${label === 'Gagal' && n > 0 ? 'text-[var(--danger)]' : 'text-[var(--ink)]'}`}>{n}</p>
+                  </div>
+                ))}
+              </div>
+              <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-[var(--line)] bg-[var(--bg)] px-3 py-1.5">
+                <input
+                  type="search"
+                  className="input h-[26px] w-[160px] px-2 text-[11.5px]"
+                  placeholder="Cari nama / sheet..."
+                  value={reportQuery}
+                  onChange={(e) => setReportQuery(e.target.value)}
+                  aria-label="Cari hasil import"
+                />
+                <FilterPills
+                  label="Filter hasil import"
+                  value={reportFilter}
+                  onChange={setReportFilter}
+                  options={[
+                    { id: 'all', label: 'Semua' },
+                    { id: 'gagal', label: 'Gagal' },
+                    { id: 'sales', label: 'Sales' },
+                    { id: 'spv', label: 'SPV' },
+                    { id: 'sukses', label: 'Sukses' },
+                  ]}
+                />
+                <button type="button" className="button secondary cursor-pointer px-2 py-1 text-[11px]" onClick={copyFailedNames}>
+                  Salin Semua Nama Gagal
+                </button>
+                <button type="button" className="button secondary cursor-pointer px-2 py-1 text-[11px]" onClick={() => navigate('/master')}>
+                  Buka Data Master
+                </button>
+                <span className="ml-auto flex items-center gap-1.5">
+                  {importReport.some((r) => r.action === 'skipped') && (
+                    <Button size="sm" type="button" disabled={importing} onClick={handleOverwriteAll}>Timpa Semua</Button>
+                  )}
+                  {overwriteSheets.size > 0 && (
+                    <Button size="sm" type="button" disabled={importing} onClick={() => handleImportSelected()}>
+                      Terapkan Timpa ({overwriteSheets.size})
+                    </Button>
+                  )}
+                </span>
+              </div>
+              <div className="min-h-0 flex-1 divide-y divide-[var(--line)] overflow-y-auto">
+                {importReport.length === 0 ? (
+                  <p className="p-4 text-[12px] text-[var(--grey)]">
+                    Hasil import muncul di sini setelah import dijalankan. Sheet yang dilewati bisa ditimpa satu per satu atau sekaligus.
+                  </p>
+                ) : visibleReport.length === 0 ? (
+                  <p className="p-4 text-center text-[12px] text-[var(--grey)]">Tidak ada hasil yang cocok dengan pencarian atau filter.</p>
+                ) : visibleReport.map((r) => {
+                  const type = sheetType(r.sheet);
+                  return (
+                    <div key={r.sheet} className="px-3 py-2 leading-snug">
+                      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                        {type && (
+                          <span className={`shrink-0 rounded px-1.5 py-px text-[9.5px] font-bold ${type === 'spv' ? 'bg-[#E8EEFD] text-[#1D4ED8]' : 'bg-[var(--green-soft)] text-[#0b6b4b]'}`}>
+                            {type === 'spv' ? 'SPV' : 'SALES'}
+                          </span>
+                        )}
+                        <span className="min-w-0 flex-1 break-words font-semibold text-[var(--ink)]">{r.sheet}</span>
+                        <span className={
+                          r.action === 'failed' ? 'shrink-0 font-medium text-[var(--danger)]'
+                            : r.action === 'skipped' ? 'shrink-0 text-[var(--grey)]'
+                              : 'shrink-0 font-medium text-[var(--primary)]'
+                        }>
+                          {r.action === 'created' ? 'Dibuat'
+                            : r.action === 'overwritten' ? 'Ditimpa'
+                              : r.action === 'skipped' ? 'Sudah ada, dilewati'
+                                : 'Gagal'}
+                        </span>
+                      </div>
+                      {r.action === 'failed' && (
+                        <p className="mt-0.5 whitespace-normal break-words text-[11px] text-[var(--danger)]">{r.error || 'Kesalahan tidak diketahui.'}</p>
+                      )}
+                      {r.duplicate_of && (
+                        <p className="mt-0.5 text-[11px] text-[var(--danger)]">duplikat dari {r.duplicate_of}</p>
+                      )}
+                      {r.action === 'skipped' && (
+                        <div className="mt-1 flex flex-wrap items-center gap-2">
+                          <span className="tnum whitespace-nowrap text-[11px] text-[var(--grey)]">
+                            Baru Rp {fmtMoney0(r.incoming)} · Lama Rp {fmtMoney0(r.existing?.insentif_total)}
+                          </span>
+                          <label className="ml-auto inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap text-[11px]">
+                            <input
+                              type="checkbox"
+                              checked={overwriteSheets.has(r.sheet)}
+                              onChange={(e) => toggleOverwrite(r.sheet, e.target.checked)}
+                              className="h-3.5 w-3.5 cursor-pointer accent-[var(--primary)]"
+                              aria-label={`Timpa sheet ${r.sheet}`}
+                            />
+                            Timpa
+                          </label>
+                        </div>
                       )}
                     </div>
-                    </div>
-                    <div
-                      role="separator"
-                      aria-orientation="vertical"
-                      aria-label="Ubah ukuran preview"
-                      title="Geser untuk memperbesar/memperkecil preview (klik dua kali untuk atur ulang 50/25/25)"
-                      tabIndex={0}
-                      onPointerDown={startResize('mid')}
-                      onKeyDown={splitterKey('mid')}
-                      onDoubleClick={resetSplitter}
-                      className="w-[10px] cursor-col-resize touch-none bg-[var(--line)] hover:bg-[var(--primary)]"
-                    />
-                  </>
-                )}
-                <div className="flex min-w-0 flex-col text-[11.5px]">
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-[var(--line)] bg-[var(--bg)] px-3 py-2">
-                    <span className="font-semibold text-[var(--ink)]">Hasil import</span>
-                    {importReport.length > 0 && (
-                      <span className="text-[11px] text-[var(--ink-2)]">
-                        {importReport.filter((r) => r.action === 'created').length} dibuat ·{' '}
-                        {importReport.filter((r) => r.action === 'overwritten').length} ditimpa ·{' '}
-                        {importReport.filter((r) => r.action === 'skipped').length} dilewati ·{' '}
-                        {importReport.filter((r) => r.action === 'failed').length} gagal
-                      </span>
-                    )}
-                    {importReport.some((r) => r.action === 'skipped') && (
-                      <Button size="sm" type="button" disabled={importing} onClick={handleOverwriteAll} className="ml-auto shrink-0">
-                        Timpa Semua
-                      </Button>
-                    )}
-                  </div>
-                  <div className="min-h-0 flex-1 divide-y divide-[var(--line)] overflow-y-auto">
-                    {importReport.length === 0 ? (
-                      <p className="p-3 text-[var(--ink-2)]">Hasil import akan muncul di sini setelah import pertama. Sheet yang dilewati bisa ditimpa satu per satu atau sekaligus.</p>
-                    ) : importReport.map((r) => (
-                      <div key={r.sheet} className="px-3 py-[5px] leading-tight">
-                        <div className="flex items-baseline gap-2">
-                          <span className="min-w-0 flex-1 truncate font-semibold text-[var(--ink)]">{r.sheet}</span>
-                          <span className={r.action === 'failed' ? 'shrink-0 text-[var(--danger)]' : r.action === 'skipped' ? 'shrink-0 text-[var(--ink-2)]' : 'shrink-0 font-medium text-[var(--primary)]'}>
-                            {r.action === 'created' ? 'Dibuat'
-                              : r.action === 'overwritten' ? 'Ditimpa'
-                                : r.action === 'skipped' ? 'Sudah ada, dilewati'
-                                  : `Gagal: ${r.error || 'tidak diketahui'}`}
-                          </span>
-                        </div>
-                        {r.duplicate_of && (
-                          <div className="text-[11px] text-[var(--danger)]">duplikat dari {r.duplicate_of}</div>
-                        )}
-                        {r.action === 'skipped' && (
-                          <div className="mt-0.5 flex items-center gap-2">
-                            <span className="tnum whitespace-nowrap text-[var(--ink-2)]">
-                              Baru Rp {fmtMoney0(r.incoming)} · Lama Rp {fmtMoney0(r.existing?.insentif_total)}
-                            </span>
-                            <label className="ml-auto inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap">
-                              <input
-                                type="checkbox"
-                                checked={overwriteSheets.has(r.sheet)}
-                                onChange={(e) => toggleOverwrite(r.sheet, e.target.checked)}
-                                style={{ width: 14, height: 14, minHeight: 0, padding: 0 }}
-                                aria-label={`Timpa sheet ${r.sheet}`}
-                                className="accent-[var(--primary)]"
-                              />
-                              Timpa
-                            </label>
-                          </div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </div>
+                  );
+                })}
               </div>
-              <div className="flex flex-wrap items-center gap-2 border-t border-[var(--line)] p-3">
-                <button type="button" className="text-button" onClick={closePicker}>Batal</button>
-                {overwriteSheets.size > 0 && (
-                  <Button size="sm" type="button" disabled={importing} onClick={() => handleImportSelected()}>
-                    Terapkan timpa ({overwriteSheets.size})
-                  </Button>
-                )}
-                <div className="ml-auto">
-                  <Button size="sm" type="button" disabled={importing || !selectedSheets.size || !onImportSheets} onClick={() => handleImportSelected()}>
-                    {importing ? 'Memproses...' : `Import ${selectedSheets.size} terpilih`}
-                  </Button>
-                </div>
-              </div>
-            </div>
+            </section>
+          )}
+        </div>
+
+        {/* ---------- Footer ---------- */}
+        <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-[var(--line)] px-3 py-2.5 md:px-4">
+          <span className="text-[12px] text-[var(--grey)]">
+            <strong className="tnum text-[var(--ink)]">{selectedSheets.size}</strong> sheet terpilih dari <span className="tnum">{importableCount}</span> valid
+          </span>
+          {activeConflicts.length > 0 && (
+            <button
+              type="button"
+              onClick={jumpToConflicts}
+              className="cursor-pointer rounded bg-[#FFF7E6] px-2 py-0.5 text-[11px] font-semibold text-[#92600A] hover:brightness-95"
+            >
+              {activeConflicts.length} konflik masih tercentang dua-duanya, klik untuk menyelesaikan
+            </button>
+          )}
+          <div className="ml-auto flex items-center gap-2">
+            <button type="button" className="text-button cursor-pointer" onClick={closePicker}>Batal</button>
+            <Button
+              size="sm"
+              type="button"
+              disabled={importing || !selectedSheets.size || !onImportSheets}
+              onClick={() => handleImportSelected()}
+            >
+              {importing ? (
+                <span className="inline-flex items-center gap-1.5">
+                  <Loader2 size={13} className="animate-spin" aria-hidden="true" /> Memproses...
+                </span>
+              ) : (
+                `Import ${selectedSheets.size} terpilih`
+              )}
+            </Button>
           </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Baris grid + indikator gap: preview hanya mengirim baris tersaring, jadi
+// lompatan nomor baris diberi label jumlah baris yang dilewati (tidak bisa
+// dibuka karena datanya memang tidak dikirim API).
+function RowGroup({ row, gaps }) {
+  const total = TOTAL_RE.test(cellTextOf(row, 1));
+  return (
+    <>
+      {gaps > 0 && (
+        <tr className="spm-gaprow" aria-hidden="true">
+          <td colSpan={6} className="tnum">
+            {gaps} baris kosong dilewati (baris Excel {row.r - gaps === row.r - 1 ? row.r - 1 : `${row.r - gaps}–${row.r - 1}`})
+          </td>
+        </tr>
+      )}
+      <tr className={total ? 'spm-totalrow' : row.spacer ? 'spm-spacerrow' : ''}>
+        <th className="rownum tnum">{row.r}</th>
+        {[1, 2, 3, 4, 5].map((col) => {
+          const cell = cellOf(row, col);
+          const fill = total ? null : cell?.c;
+          return (
+            <td
+              key={col}
+              title={cell?.v || undefined}
+              style={fill ? { backgroundColor: fill } : undefined}
+            >
+              {row.spacer ? '\u00A0' : (cell ? previewCellText(cell) : '')}
+            </td>
+          );
+        })}
+      </tr>
+    </>
   );
 }

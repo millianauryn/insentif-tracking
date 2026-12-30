@@ -584,6 +584,27 @@ label.inline-flex { display: inline-flex; align-items: center; gap: 4px; }
 .matrix-branch-head:hover strong { color: var(--blue); }
 .matrix-branch-head:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 4px; }
 .matrix-branch-head .branch-chevron { margin-left: auto; flex-shrink: 0; transition: transform .2s ease; }
+
+/* ---- Popup pemilih sheet Excel (SheetPickerModal) ---- */
+/* Grid A-E: header kolom dan kolom nomor baris sticky agar tabel lebar tetap
+   terbaca saat digulir. Border pakai collapse:separate supaya sticky bekerja. */
+.spm-gridwrap { overflow: auto; }
+.spm-grid { border-collapse: separate; border-spacing: 0; font-size: 11.5px; min-width: 100%; }
+.spm-grid th, .spm-grid td { border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); padding: 3px 8px; white-space: nowrap; }
+.spm-grid thead th { position: sticky; top: 0; z-index: 3; background: var(--bg); font-weight: 700; text-align: left; }
+.spm-grid .rownum { position: sticky; left: 0; z-index: 2; background: var(--bg); font-weight: 600; color: var(--grey); text-align: right; }
+.spm-grid thead .rownum { z-index: 4; }
+.spm-grid tbody tr:not(.spm-totalrow):not(.spm-gaprow):hover td,
+.spm-grid tbody tr:not(.spm-totalrow):not(.spm-gaprow):hover th { background: #f7faf8; }
+/* Baris TOTAL mengikuti warna highlight file Excel asli (lime); teks gelap
+   #1F2937 di atas #8BC34A = kontras 6,8:1 (lulus AA). */
+.spm-totalrow td, .spm-totalrow th { background: #8BC34A !important; color: #1F2937; font-weight: 700; }
+.spm-spacerrow td, .spm-spacerrow th { color: var(--grey); background: #fbfcfb; }
+.spm-gaprow td { background: #fbfcfb; color: var(--grey); font-size: 10.5px; padding: 2px 8px; }
+/* Skeleton loading preview: blok abu statis (MOTION dial 1, tanpa animasi). */
+.spm-skel { height: 10px; border-radius: 4px; background: #e8ebe9; }
+/* Kartu KPI preview: baris TOTAL utama sheet. */
+.spm-totalrow-in-table td { background: var(--green-soft) !important; font-weight: 700; }
 /* Paginasi dashboard: jumlah cabang per halaman, bukan jumlah sales.
    select dibuat lebar-otomatis karena aturan bawaan `select { width: 100% }`
    membuatnya melebar penuh dan memecah baris jadi tiga. */

@@ -495,46 +495,6 @@ export default function Documents({
   const [pendingFile, setPendingFile] = useState(null);
   const [importReport, setImportReport] = useState([]);
   const [overwriteSheets, setOverwriteSheets] = useState(() => new Set());
-  // Tiga kolom popup: daftar sheet | preview | hasil import (default 50/25/25),
-  // dua gagang geser di antara kolom mengikuti pointer.
-  const [leftPct, setLeftPct] = useState(50);
-  const [midPct, setMidPct] = useState(25);
-  const pickerBodyRef = useRef(null);
-  const clampPct = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
-  const startResize = (mode) => (e) => {
-    const wrap = pickerBodyRef.current;
-    if (!wrap) return;
-    e.preventDefault();
-    const startX = e.clientX;
-    const startLeft = leftPct;
-    const startMid = midPct;
-    const rect = wrap.getBoundingClientRect();
-    const move = (ev) => {
-      const d = ((ev.clientX - startX) / rect.width) * 100;
-      if (mode === 'left') {
-        // Gagang 1: geser kanan = kolom daftar sheet membesar.
-        setLeftPct(clampPct(startLeft + d, 30, showPreview ? 85 - startMid : 85));
-      } else {
-        // Gagang 2: geser kanan = preview membesar (kolom hasil mengecil).
-        setMidPct(clampPct(startMid + d, 15, 85 - startLeft));
-      }
-    };
-    const up = () => {
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', up);
-    };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', up);
-  };
-  const resetSplitter = () => { setLeftPct(50); setMidPct(25); };
-  // Splitter bisa difokuskan (Tab) dan digeser dengan tombol panah.
-  const splitterKey = (mode) => (e) => {
-    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
-    e.preventDefault();
-    const d = e.key === 'ArrowRight' ? 2 : -2;
-    if (mode === 'left') setLeftPct(clampPct(leftPct + d, 30, showPreview ? 85 - midPct : 85));
-    else setMidPct(clampPct(midPct + d, 15, 85 - leftPct));
-  };
   const toggleOverwrite = (name, checked) => {
     setOverwriteSheets((prev) => {
       const next = new Set(prev);
@@ -545,25 +505,18 @@ export default function Documents({
   const isSalesSheet = (s) => s.type === 'sales' && !s.hidden && !s.error;
   // Sheet yang bisa diimport batch dari halaman Sales: sales dan SPV.
   const isImportableSheet = (s) => (s.type === 'sales' || s.type === 'spv') && !s.hidden && !s.error;
-  // Kelompok sheet terpilih dengan orang+periode sama (mis. dua versi / tiga divisi).
-  const duplicateGroups = useMemo(() => {
-    const groups = new Map();
-    for (const s of parsedSheets) {
-      if (!isImportableSheet(s) || !selectedSheets.has(s.sheet)) continue;
-      const person = s.type === 'spv' ? `SPV:${s.spv_name || ''}` : (s.salesman || '');
-      const key = `${person}|${s.period || ''}`;
-      if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push(s);
-    }
-    return [...groups.values()].filter((g) => g.length > 1);
-  }, [parsedSheets, selectedSheets]);
   // Popup pemilih sheet (file multi-sheet) + pane preview grid asli file.
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [showPreview, setShowPreview] = useState(true);
   const [previewSheet, setPreviewSheet] = useState('');
   const [previewCache, setPreviewCache] = useState(() => new Map());
   const [previewError, setPreviewError] = useState('');
   const [previewLoading, setPreviewLoading] = useState(false);
+  // Coba lagi preview yang gagal: buang cache sheet itu, efek di bawah memuat ulang.
+  const retryPreview = () => setPreviewCache((prev) => {
+    const next = new Map(prev);
+    next.delete(previewSheet);
+    return next;
+  });
   const closePicker = () => {
     setPickerOpen(false);
     setParsedSheets([]);
@@ -576,7 +529,7 @@ export default function Documents({
     setPreviewError('');
   };
   useEffect(() => {
-    if (!pickerOpen || !showPreview || !pendingFile || !previewSheet) return;
+    if (!pickerOpen || !pendingFile || !previewSheet) return;
     if (previewCache.has(previewSheet)) return;
     let cancelled = false;
     setPreviewLoading(true);
@@ -589,7 +542,7 @@ export default function Documents({
       .catch((err) => { if (!cancelled) setPreviewError(errMsg(err)); })
       .finally(() => { if (!cancelled) setPreviewLoading(false); });
     return () => { cancelled = true; };
-  }, [pickerOpen, showPreview, pendingFile, previewSheet, previewCache]);
+  }, [pickerOpen, pendingFile, previewSheet, previewCache]);
   useEffect(() => {
     if (!pickerOpen) return undefined;
     const onKey = (e) => { if (e.key === 'Escape') closePicker(); };
@@ -912,6 +865,7 @@ export default function Documents({
           isImportableSheet={isImportableSheet}
           selectedSheets={selectedSheets}
           toggleSheet={toggleSheet}
+          onSetSelection={setSelectedSheets}
           onImportExcel={onImportExcel}
           handleLoadSheet={handleLoadSheet}
           previewSheet={previewSheet}
@@ -919,16 +873,8 @@ export default function Documents({
           previewCache={previewCache}
           previewLoading={previewLoading}
           previewError={previewError}
-          showPreview={showPreview}
-          setShowPreview={setShowPreview}
+          onRetryPreview={retryPreview}
           closePicker={closePicker}
-          duplicateGroups={duplicateGroups}
-          leftPct={leftPct}
-          midPct={midPct}
-          startResize={startResize}
-          splitterKey={splitterKey}
-          resetSplitter={resetSplitter}
-          pickerBodyRef={pickerBodyRef}
           importReport={importReport}
           overwriteSheets={overwriteSheets}
           toggleOverwrite={toggleOverwrite}
