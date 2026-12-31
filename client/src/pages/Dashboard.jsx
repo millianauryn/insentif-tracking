@@ -92,6 +92,8 @@ export default function Dashboard({ documents = [], user, positions = [], master
   const [docs, setDocs] = useState(documents);
 
   const [query, setQuery] = useState('');
+  // Dropdown saran nama di searchbar: hanya aktif saat cabang/distributor terisi.
+  const [suggestOpen, setSuggestOpen] = useState(false);
   const [areaId, setAreaId] = useState('');
   const [city, setCity] = useState('');
   const [branchId, setBranchId] = useState('');
@@ -333,6 +335,19 @@ export default function Dashboard({ documents = [], user, positions = [], master
       });
   }, [positions, filteredDocs, regions, query, jabatanFilter, divisiFilter, areaId, city, branchId, branchById]);
 
+  // Saran nama untuk searchbar: nama unik dari matriks, yang sudah terfilter
+  // cabang terpilih (lewat branch_ids posisi) plus query yang sedang diketik.
+  // Tag jabatan (Sales/SPV) ikut disertakan untuk tiap nama.
+  const suggestNames = useMemo(() => {
+    if (!branchId) return [];
+    const seen = new Set();
+    const names = [];
+    matrixPeople.forEach((p) => {
+      if (!seen.has(p.name)) { seen.add(p.name); names.push({ name: p.name, kind: p.kind }); }
+    });
+    return names;
+  }, [matrixPeople, branchId]);
+
   // Pemisah halaman dihitung per CABANG, bukan per sales (lihat dashboardPaging),
   // supaya satu cabang tidak terpotong di dua halaman. Jumlahnya bisa diubah.
   const [branchPageSize, setBranchPageSize] = useState(5);
@@ -468,16 +483,54 @@ export default function Dashboard({ documents = [], user, positions = [], master
         <div className="console-toolbar mb-3">
           <div>
             <label htmlFor="dash-search" className="block text-[11px] font-semibold text-ink-500 mb-1">Cari</label>
-            <div className="dash-search flex h-8 items-center gap-2 rounded-md border border-input px-2.5 focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50">
+            <div
+              className="dash-search relative flex h-8 items-center gap-2 rounded-md border border-input px-2.5 focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50"
+              onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setSuggestOpen(false); }}
+            >
               <Search size={14} className="shrink-0 text-[var(--ink-3)]" aria-hidden="true" />
               <input
                 id="dash-search"
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                onChange={(e) => { setQuery(e.target.value); if (branchId) setSuggestOpen(true); }}
+                onFocus={() => { if (branchId) setSuggestOpen(true); }}
+                onKeyDown={(e) => { if (e.key === 'Escape') setSuggestOpen(false); }}
                 placeholder="Cari cabang, distributor, atau nama jabatan..."
                 className="w-full min-w-0 bg-transparent text-[12.5px] outline-none placeholder:text-muted-foreground"
                 aria-label="Cari struktur jabatan"
+                aria-expanded={suggestOpen && !!branchId}
+                aria-controls={suggestOpen && branchId ? 'dash-suggest' : undefined}
               />
+              {suggestOpen && branchId && (
+                <div
+                  id="dash-suggest"
+                  role="listbox"
+                  aria-label="Saran nama jabatan di cabang ini"
+                  className="absolute left-0 right-0 top-full z-20 mt-1 max-h-[180px] overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-lg"
+                >
+                  {suggestNames.length ? suggestNames.map((sug) => (
+                    <button
+                      key={sug.name}
+                      type="button"
+                      role="option"
+                      aria-selected={sug.name === query}
+                      onMouseDown={(e) => { e.preventDefault(); setQuery(sug.name); setSuggestOpen(false); }}
+                      className={`flex w-full cursor-pointer items-center justify-between gap-2 px-2.5 py-1.5 text-left text-[12.5px] hover:bg-slate-50 ${sug.name === query ? 'bg-[#F0F5F2] font-medium' : ''}`}
+                    >
+                      <span className="min-w-0 truncate">{sug.name}</span>
+                      <span
+                        className="shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-semibold"
+                        style={sug.kind === 'SPV'
+                          ? { background: '#E8EEFD', color: '#1D4ED8', borderColor: '#A9BEEF' }
+                          : { background: '#E7F4EE', color: '#0C5848', borderColor: '#9CC9B8' }}
+                      >
+                        {sug.kind}
+                      </span>
+                    </button>
+                  )) : (
+                    <span className="block px-3 py-2.5 text-[12px] text-ink-400">Tidak ada nama yang cocok di cabang ini.</span>
+                  )}
+                </div>
+              )}
             </div>
           </div>
           <div>
