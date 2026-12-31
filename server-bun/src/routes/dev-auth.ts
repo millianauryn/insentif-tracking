@@ -17,10 +17,10 @@ const DEV_USERS: Record<string, string> = {
 
 export function devAuthRoutes() {
   return new Elysia({ prefix: '/api/auth' })
+    .get('/dev-login', () => ({ enabled: true }))
     .post('/dev-login', async ({ body, query, cookie }) => {
-      // Fail closed: hanya NODE_ENV=development/test yang mendapat rute ini.
-      const nodeEnv = process.env.NODE_ENV;
-      if (nodeEnv !== 'development' && nodeEnv !== 'test') throw notFound('Not found');
+      // Fail closed lewat flag mount di index.ts (ALLOW_DEV_LOGIN=1): tanpa
+      // flag, rute ini tidak ada sama sekali di semua lingkungan.
 
       const input = (body || {}) as any;
       const name = input.user || query.user;

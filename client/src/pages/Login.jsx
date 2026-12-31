@@ -1,11 +1,11 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Navigate } from 'react-router-dom';
 import { FileText, GitBranch, Printer } from 'lucide-react';
 import pbgLogoWhite from '../assets/logo-pbg-white.png';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { useAuth } from '../context/AuthContext';
-import { errMsg } from '../api';
+import { api, errMsg } from '../api';
 
 export default function Login() {
   const { user, loading, login, devLogin } = useAuth();
@@ -14,7 +14,16 @@ export default function Login() {
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  // Tombol masuk cepat hanya bila server mengizinkan (ALLOW_DEV_LOGIN=1);
+  // tanpa flag, endpoint-nya 404 dan blok ini tetap tersembunyi.
+  const [devEnabled, setDevEnabled] = useState(false);
   const passwordRef = useRef(null);
+
+  useEffect(() => {
+    api.get('/auth/dev-login')
+      .then(() => setDevEnabled(true))
+      .catch(() => setDevEnabled(false));
+  }, []);
 
   if (loading) return <div className="auth-shell" role="status">Memuat sesi...</div>;
   if (user) return <Navigate to="/dashboard" replace />;
@@ -141,12 +150,12 @@ export default function Login() {
             {submitting ? 'Memeriksa...' : 'Masuk'}
           </Button>
 
-          {!import.meta.env.PROD && (
+          {devEnabled && (
             <div className="dev-login">
               <p className="subtitle">Masuk cepat (pengembangan)</p>
-              {['super', 'officer', 'direksi'].map((name) => (
+              {[['super', 'Super Admin'], ['direksi', 'Direksi'], ['officer', 'Officer']].map(([name, label]) => (
                 <Button key={name} type="button" className="button" onClick={() => handleDevLogin(name)}>
-                  Masuk sebagai {name}
+                  {label}
                 </Button>
               ))}
             </div>

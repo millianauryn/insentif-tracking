@@ -249,23 +249,29 @@ div.auth-shell[role='status'] {
 }
 
 .dev-login {
-  display: grid;
-  gap: 7px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
   margin-top: 4px;
   padding-top: 14px;
   border-top: 1px dashed var(--line);
 }
 
 .dev-login .subtitle {
+  flex: 1 0 100%;
   margin: 0 0 2px;
   font-size: 11.5px;
   color: var(--subtle);
   text-align: center;
 }
 
+/* Pill: ringkas, sebaris, tinggi sentuh tetap wajar. */
 .dev-login .button {
-  min-height: 34px;
+  min-height: 28px;
   margin: 0;
+  padding: 4px 14px;
+  border-radius: 999px;
   color: var(--blue);
   background: var(--blue-soft);
   border: 1px solid #d5e8e1;
@@ -276,6 +282,13 @@ div.auth-shell[role='status'] {
 .dev-login .button:hover {
   background: #dcefe8;
   border-color: #c0dcd3;
+}
+
+/* Sentuhan: pill naik ke tinggi target44px. */
+@media (pointer: coarse) {
+  .dev-login .button {
+    min-height: 44px;
+  }
 }
 
 @media (max-width: 900px) {

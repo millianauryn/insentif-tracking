@@ -40,6 +40,9 @@ services:
       # Tanpa nilai bawaan: production default AMAN (Secure). Isi false hanya
       # untuk akses HTTP lokal, true bila di belakang HTTPS.
       COOKIE_SECURE: ${COOKIE_SECURE:-}
+      # Masuk cepat di halaman login (tombol Super Admin/Direksi/Officer).
+      # Hanya untuk development: isi 1 di .env, kosongkan/0 di produksi.
+      ALLOW_DEV_LOGIN: ${ALLOW_DEV_LOGIN:-}
       SUPERADMIN_USERNAME: ${SUPERADMIN_USERNAME:-admin}
       # Tanpa nilai bawaan: wajib diisi di .env sebelum superadmin pertama dibuat.
       SUPERADMIN_PASSWORD: ${SUPERADMIN_PASSWORD:?SUPERADMIN_PASSWORD wajib diisi di .env}
