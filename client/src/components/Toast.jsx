@@ -1,18 +1,43 @@
-import { createContext, useCallback, useContext, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { CheckCircle2, AlertTriangle, Info, X } from 'lucide-react';
 
 const ToastContext = createContext(() => {});
 
+// Gabungan daftar toast: pesan identik tidak ditumpuk (aksi berulang cepat,
+// mis. hapus banyak baris di Data Master), dan maksimal `max` toast tampil.
+export function gabungToast(list, baru, max = 3) {
+  if (list.some((x) => x.type === baru.type && x.message === baru.message)) return list;
+  const next = [...list, baru];
+  return next.length > max ? next.slice(next.length - max) : next;
+}
+
 export function ToastProvider({ children }) {
   const [toasts, setToasts] = useState([]);
+  const timersRef = useRef(new Map());
+  const toastsRef = useRef([]);
+  useEffect(() => { toastsRef.current = toasts; }, [toasts]);
 
   const DURASI = { error: 5000, success: 4200, info: 4200 };
 
-  const push = useCallback((type, message) => {
-    const id = Math.random().toString(36).slice(2);
-    setToasts((t) => [...t, { id, type, message }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), DURASI[type] || DURASI.info);
+  const hapus = useCallback((id) => {
+    timersRef.current.delete(id);
+    setToasts((t) => t.filter((x) => x.id !== id));
   }, []);
+
+  const push = useCallback((type, message) => {
+    const durasi = DURASI[type] || DURASI.info;
+    const existing = toastsRef.current.find((x) => x.type === type && x.message === message);
+    if (existing) {
+      // Pesan sama masih tampil: perpanjang umurnya, jangan tambah baris baru.
+      const lama = timersRef.current.get(existing.id);
+      if (lama) clearTimeout(lama);
+      timersRef.current.set(existing.id, setTimeout(() => hapus(existing.id), durasi));
+      return;
+    }
+    const id = Math.random().toString(36).slice(2);
+    timersRef.current.set(id, setTimeout(() => hapus(id), durasi));
+    setToasts((t) => gabungToast(t, { id, type, message }));
+  }, [hapus]);
 
   const icons = {
     success: <CheckCircle2 size={18} className="text-emerald-500" />,
@@ -35,7 +60,7 @@ export function ToastProvider({ children }) {
             <button
               className="text-ink-400 hover:text-ink-700"
               aria-label="Tutup notifikasi"
-              onClick={() => setToasts((x) => x.filter((y) => y.id !== t.id))}
+              onClick={() => hapus(t.id)}
             >
               <X size={15} />
             </button>
