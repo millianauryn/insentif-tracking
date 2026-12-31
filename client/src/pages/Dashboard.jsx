@@ -228,11 +228,13 @@ export default function Dashboard({ documents = [], user, positions = [], master
     return docs.filter((d) => docMatchesYear(d, year) && matchesText(d) && matchesDivisi(d) && matchesJabatan(d) && matchesOrg(d));
   }, [docs, query, year, areaId, city, branchId, divisiFilter, jabatanFilter, positionById, branchById]);
 
-  // Jabatan aktif yang lolos filter teks, jabatan, cabang/area, dan divisi.
+  // Jabatan (aktif + nonaktif) yang lolos filter teks, jabatan, cabang/area, dan divisi.
   // Tahun sengaja tidak dipakai: sales yang belum punya dokumen sama sekali
   // tetap harus tampil di tahun berapa pun yang dipilih.
+  // Posisi nonaktif tetap ikut (namanya dicoret di render), supaya sales yang
+  // dinonaktifkan tidak hilang dari daftar dashboard.
   const positionMatches = (p) => {
-    if (!p || p.active === 0) return false;
+    if (!p) return false;
     if (p.position_type !== 'SALES' && p.position_type !== 'SPV') return false;
     if (jabatanFilter === 'spv' && p.position_type !== 'SPV') return false;
     if (jabatanFilter === 'sales' && p.position_type === 'SPV') return false;
@@ -290,10 +292,10 @@ export default function Dashboard({ documents = [], user, positions = [], master
       .sort((a, b) => rank(a) - rank(b));
   }, [detailById]);
 
-  // Satu blok per orang. Daftar lahir dari JABATAN aktif, bukan dari dokumen,
-  // supaya sales yang belum punya dokumen tetap tampil dengan matriks kosong.
-  // Dokumen melengkapi yang sudah ada, atau menambah nama lama yang sudah tidak
-  // ada di master.
+  // Satu blok per orang. Daftar lahir dari JABATAN (termasuk nonaktif — dicoret),
+  // bukan dari dokumen, supaya sales yang belum punya dokumen tetap tampil
+  // dengan matriks kosong. Dokumen melengkapi yang sudah ada, atau menambah
+  // nama lama yang sudah tidak ada di master.
   const matrixPeople = useMemo(() => {
     const people = new Map();
     for (const p of positions) {
@@ -302,8 +304,13 @@ export default function Dashboard({ documents = [], user, positions = [], master
       if (name) people.set(name, { name, docs: [], position: p });
     }
     filteredDocs.forEach((d) => {
-      const name = String(d.salesman || '-').trim();
-      if (!people.has(name)) people.set(name, { name, docs: [], position: null });
+      // Taut ke posisi lewat salesman_position_id: ganti nama di Data Master
+      // otomatis mengganti nama di dashboard. Fallback kolom teks lama untuk
+      // dokumen yang belum punya tautan posisi.
+      const linked = d.salesman_position_id ? positionById.get(Number(d.salesman_position_id)) : null;
+      const name = (linked && String(linked.name || '').trim()) || String(d.salesman || '-').trim();
+      if (!people.has(name)) people.set(name, { name, docs: [], position: linked || null });
+      else if (!people.get(name).position && linked) people.get(name).position = linked;
       people.get(name).docs.push(d);
     });
 
@@ -343,7 +350,10 @@ export default function Dashboard({ documents = [], user, positions = [], master
     const seen = new Set();
     const names = [];
     matrixPeople.forEach((p) => {
-      if (!seen.has(p.name)) { seen.add(p.name); names.push({ name: p.name, kind: p.kind }); }
+      if (!seen.has(p.name)) {
+        seen.add(p.name);
+        names.push({ name: p.name, kind: p.kind, inactive: !!p.position && p.position.active === 0 });
+      }
     });
     return names;
   }, [matrixPeople, branchId]);
@@ -516,7 +526,7 @@ export default function Dashboard({ documents = [], user, positions = [], master
                       onMouseDown={(e) => { e.preventDefault(); setQuery(sug.name); setSuggestOpen(false); }}
                       className={`flex w-full cursor-pointer items-center justify-between gap-2 px-2.5 py-1.5 text-left text-[12.5px] hover:bg-slate-50 ${sug.name === query ? 'bg-[#F0F5F2] font-medium' : ''}`}
                     >
-                      <span className="min-w-0 truncate">{sug.name}</span>
+                      <span className={`min-w-0 truncate${sug.inactive ? ' line-through' : ''}`}>{sug.name}</span>
                       <span
                         className="shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-semibold"
                         style={sug.kind === 'SPV'
@@ -656,6 +666,8 @@ export default function Dashboard({ documents = [], user, positions = [], master
                     const personKey = person.name;
                     const collapsed = !expandedPeople.has(personKey);
                     const branchCollapsed = !expandedBranches.has(person.branchName);
+                    // Sales/SPV nonaktif: satu garis melintang selebar baris.
+                    const inactivePerson = !!person.position && person.position.active === 0;
                     return (
                       <Fragment key={person.name}>
                         {newBranchGroup && (
@@ -677,7 +689,7 @@ export default function Dashboard({ documents = [], user, positions = [], master
                         )}
                         {!branchCollapsed && (
                         <article className="matrix-block">
-                        <div className="flex items-center gap-1 pr-1.5">
+                        <div className={`flex items-center gap-1 pr-1.5${inactivePerson ? ' matrix-row-struck' : ''}`}>
                         <button
                           type="button"
                           className="matrix-head matrix-head-btn min-w-0 flex-1"

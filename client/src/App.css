@@ -616,6 +616,9 @@ label.inline-flex { display: inline-flex; align-items: center; gap: 4px; }
 .matrix-group-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
 .matrix-block { border: 1px solid var(--line); border-radius: 8px; background: #fff; margin-bottom: 8px; overflow: hidden; }
 .matrix-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 7px 10px; background: #F7FAF8; border-bottom: 1px solid var(--line); font-size: 12px; }
+/* Sales/SPV nonaktif: satu garis melintang selebar baris, kiri ke kanan. */
+.matrix-row-struck { position: relative; }
+.matrix-row-struck::after { content: ''; position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: var(--grey, #6b7280); pointer-events: none; }
 .matrix-head strong { font-size: 12.5px; }
 .matrix-head-btn { width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer; }
 .matrix-head-btn:hover { background: #EDF3EF; }
