@@ -968,7 +968,35 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
                     if (!byBranchName.has(name)) byBranchName.set(name, []);
                     byBranchName.get(name).push({ p, branch, region });
                   });
-                  return Array.from(byBranchName.entries()).map(([branchName, branchPositions]) => {
+                  // Urut: per wilayah (KALSEL dulu, lalu KALTIM/KALTENG/KALTARA,
+                  // sisanya alfabetis), cabang di dalamnya berurut angka di
+                  // belakang nama (JAYA 1, JAYA 2, JAYA 3).
+                  const branchNum = (n) => {
+                    const m = String(n).match(/(\d+)\s*$/);
+                    return m ? Number(m[1]) : Number.MAX_SAFE_INTEGER;
+                  };
+                  const REGION_URUT = ['KALIMANTAN SELATAN', 'KALIMANTAN TIMUR', 'KALIMANTAN TENGAH', 'KALIMANTAN UTARA'];
+                  const regionRank = (r) => {
+                    const i = REGION_URUT.indexOf(String(r || '').trim().toUpperCase());
+                    return i === -1 ? REGION_URUT.length : i;
+                  };
+                  const cabangTerurut = Array.from(byBranchName.entries())
+                    .map(([name, list]) => ({ name, list, region: list[0]?.region || '' }))
+                    .sort((a, b) => regionRank(a.region) - regionRank(b.region)
+                      || String(a.region).localeCompare(String(b.region))
+                      || branchNum(a.name) - branchNum(b.name)
+                      || a.name.localeCompare(b.name));
+                  // Kelompokkan per wilayah tanpa mengubah urutan di atas.
+                  const perRegion = [];
+                  cabangTerurut.forEach((c) => {
+                    const last = perRegion[perRegion.length - 1];
+                    if (last && last.region === c.region) last.items.push(c);
+                    else perRegion.push({ region: c.region, items: [c] });
+                  });
+                  return perRegion.map((grp) => (
+                    <Fragment key={grp.region || 'tanpa-wilayah'}>
+                      <h3 className="mt-4 mb-1.5 text-[11px] font-bold uppercase tracking-wide text-ink-400 first:mt-0">{grp.region || 'Tanpa Wilayah'}</h3>
+                      {grp.items.map(({ name: branchName, list: branchPositions }) => {
                     const collapsed = !expandedBranches.has(branchName);
                     const toggleBranch = () => {
                       const next = new Set(expandedBranches);
@@ -1012,7 +1040,9 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
                         )}
                       </div>
                     );
-                  });
+                      })}
+                    </Fragment>
+                  ));
                 })()}
               </>
             ) : <p className="text-center py-8 text-[13px] text-ink-400">Belum ada jabatan. Klik "Tambah Jabatan" untuk mulai.</p>}
