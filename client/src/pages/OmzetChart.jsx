@@ -25,6 +25,7 @@ const clearChartFilters = () => {
   try { window.sessionStorage.removeItem(FILTERS_KEY); } catch { /* abaikan */ }
 };
 const W = 760;
+const CURRENT_YEAR = new Date().getFullYear();
 
 // Pecah deret menjadi segmen tanpa nilai null: garis terputus, bukan turun ke 0.
 function segments(values) {
@@ -215,7 +216,6 @@ export function Legend({ items }) {
 }
 
 export default function AnalisaDokumen({ positions = [], masterData = {} }) {
-  const year = new Date().getFullYear();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   // URL: ?cabang=ALL|<id|nama>&sales=ALL|<id|nama>&bulan=<0..11>
@@ -252,12 +252,18 @@ export default function AnalisaDokumen({ positions = [], masterData = {} }) {
   const [branchId, setBranchId] = useState(initialBranch);
   const [salesName, setSalesName] = useState(initialSales);
   const [metric, setMetric] = useState(savedFilters.metric === 'pct' ? 'pct' : 'nominal');
+  // Tahun grafik bisa dipilih seperti di Dashboard; ikut filter tersimpan.
+  const [year, setYear] = useState(
+    Number.isInteger(savedFilters.year) && savedFilters.year >= 2000 && savedFilters.year <= 2100
+      ? savedFilters.year
+      : CURRENT_YEAR,
+  );
   const [reloadKey, setReloadKey] = useState(0);
 
   // Simpan filter tiap berubah supaya tidak hilang saat pindah halaman.
   useEffect(() => {
-    saveChartFilters({ branchId, salesName, month, metric });
-  }, [branchId, salesName, month, metric]);
+    saveChartFilters({ branchId, salesName, month, metric, year });
+  }, [branchId, salesName, month, metric, year]);
 
   const resetChartFilters = () => {
     clearChartFilters();
@@ -265,6 +271,7 @@ export default function AnalisaDokumen({ positions = [], masterData = {} }) {
     setSalesName('');
     setMonth(null);
     setMetric('nominal');
+    setYear(CURRENT_YEAR);
   };
 
   const positionByName = useMemo(() => new Map((positions || []).map((p) => [p.name, p])), [positions]);
@@ -309,10 +316,40 @@ export default function AnalisaDokumen({ positions = [], masterData = {} }) {
     () => (branchId ? docs.filter((d) => String(branchOf(d) || '') === String(branchId)) : docs),
     [docs, branchId, positions, positionByName],
   );
-  const salesList = useMemo(
-    () => [...new Set(branchDocs.map((d) => d.salesman).filter(Boolean))].sort(),
-    [branchDocs],
-  );
+  // Semua sales/SPV aktif ikut masuk daftar (walau belum punya dokumen),
+  // plus nama lama dari dokumen; filter cabang mengikuti posisi.
+  const salesList = useMemo(() => {
+    const names = new Set();
+    for (const p of positions || []) {
+      if (p.active === 0) continue;
+      if (p.position_type !== 'SALES' && p.position_type !== 'SPV') continue;
+      if (branchId) {
+        const ids = (Array.isArray(p.branch_ids) && p.branch_ids.length
+          ? p.branch_ids
+          : (p.branch_id ? [p.branch_id] : [])).map(Number);
+        if (!ids.includes(Number(branchId))) continue;
+      }
+      const n = String(p.name || '').trim();
+      if (n) names.add(n);
+    }
+    branchDocs.forEach((d) => {
+      const n = String(d.salesman || '').trim();
+      if (n) names.add(n);
+    });
+    return [...names].sort((a, b) => a.localeCompare(b));
+  }, [positions, branchDocs, branchId]);
+
+  // Opsi tahun dari dokumen yang ada + tahun berjalan (seperti Dashboard).
+  const yearOptions = useMemo(() => {
+    const years = new Set([String(CURRENT_YEAR)]);
+    docs.forEach((d) => {
+      [d.period, d.period_end].forEach((p) => {
+        const y = String(p || '').slice(0, 4);
+        if (/^\d{4}$/.test(y)) years.add(y);
+      });
+    });
+    return [...years].sort((a, b) => b.localeCompare(a)).map((y) => ({ value: y }));
+  }, [docs]);
 
   const myDocs = useMemo(
     () => (salesName ? branchDocs.filter((d) => d.salesman === salesName) : branchDocs),
@@ -325,11 +362,11 @@ export default function AnalisaDokumen({ positions = [], masterData = {} }) {
   );
   const thisYear = useMemo(() => yearSeries(monthly, year), [monthly, year]);
   const lastYear = useMemo(() => yearSeries(monthly, year - 1), [monthly, year]);
-  const has2025 = useMemo(() => hasAny(lastYear), [lastYear]);
+  const hasPrevYear = useMemo(() => hasAny(lastYear), [lastYear]);
   const avg = useMemo(() => averageOf(lastYear), [lastYear]);
   const continuous = useMemo(
-    () => (has2025 ? continuousSeries(monthly, year) : [null, ...yearSeries(monthly, year), null]),
-    [monthly, year, has2025],
+    () => (hasPrevYear ? continuousSeries(monthly, year) : [null, ...yearSeries(monthly, year), null]),
+    [monthly, year, hasPrevYear],
   );
 
   const branchLabel = branchOptions.find((o) => String(o.data?.id || '') === String(branchId))?.value || 'Semua cabang';
@@ -373,7 +410,7 @@ export default function AnalisaDokumen({ positions = [], masterData = {} }) {
 
   const unit = metric === 'nominal' ? 'money' : 'pct';
   const metricLabel = metric === 'nominal' ? 'Nominal (Jt)' : 'Capaian (%)';
-  const empty = !loading && !error && !hasAny(thisYear) && !has2025;
+  const empty = !loading && !error && !hasAny(thisYear) && !hasPrevYear;
 
   return (
     <article className="card space-y-3">
@@ -416,6 +453,18 @@ export default function AnalisaDokumen({ positions = [], masterData = {} }) {
           {[['nominal', 'Nominal (Jt)'], ['pct', 'Capaian (%)']].map(([id, label]) => (
             <button key={id} type="button" className="seg-btn" aria-pressed={metric === id} onClick={() => setMetric(id)}>{label}</button>
           ))}
+        </div>
+        <div className="min-w-[86px] pb-0.5">
+          <label htmlFor="an-tahun" className="mb-1 block text-[11px] font-semibold text-ink-500">Tahun</label>
+          <ComboSelect
+            id="an-tahun"
+            compact
+            displayValue={String(year)}
+            value={String(year)}
+            options={yearOptions}
+            onChange={(_n, _v, opt) => { setYear(Number(opt.value)); setMonth(null); }}
+            placeholder="Pilih tahun"
+          />
         </div>
         <button
           type="button"
@@ -464,9 +513,9 @@ export default function AnalisaDokumen({ positions = [], masterData = {} }) {
         </div>
       ) : (
         <>
-          {!has2025 && (
+          {!hasPrevYear && (
             <p className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[10.5px] font-semibold text-slate-600">
-              Data 2025 belum tersedia
+              Data {year - 1} belum tersedia
             </p>
           )}
           <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
@@ -487,7 +536,7 @@ export default function AnalisaDokumen({ positions = [], masterData = {} }) {
                 average={avg.value}
                 averageLabel={avg.value !== null ? `Rata-rata ${year - 1}: Rp ${fmtMoney0(avg.value)} (${avg.count} bln)` : ''}
                 unit={unit}
-                showStartBand={has2025}
+                showStartBand={hasPrevYear}
                 highlightIndex={month !== null ? month + 1 : null}
                 onPointClick={(i) => { if (i >= 1 && i <= 12) onMonthPoint(i - 1); }}
                 ariaLabel={`Tren omzet ${year} untuk ${salesName || 'sales terpilih'}`}
@@ -495,19 +544,19 @@ export default function AnalisaDokumen({ positions = [], masterData = {} }) {
             </section>
             <section>
               <h2 className="text-[12.5px] font-bold text-ink-900">
-                Apples to Apples
+                Perbandingan Omzet
                 <span className="ml-1 align-middle rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-slate-600">{metric === 'nominal' ? 'Juta Rp' : 'Persen (%)'}</span>
               </h2>
               <p className="mb-0.5 text-[10.5px] text-ink-500">Bulan yang sama, {year - 1} dibanding {year}.</p>
               <Legend items={[
                 { label: String(year), color: '#047857' },
-                ...(has2025 ? [{ label: String(year - 1), color: '#64748B', dashed: true }] : []),
+                ...(hasPrevYear ? [{ label: String(year - 1), color: '#64748B', dashed: true }] : []),
               ]} />
               <LineChart
                 labels={MONTHS_SHORT}
                 lines={[
                   { label: String(year), tipLabel: `${salesName ? 'Omzet' : 'Total Omzet'} ${year}`, color: '#047857', values: thisYear, area: true },
-                  ...(has2025 ? [{ label: String(year - 1), tipLabel: `${salesName ? 'Omzet' : 'Total Omzet'} ${year - 1}`, color: '#64748B', values: lastYear, dashed: true }] : []),
+                  ...(hasPrevYear ? [{ label: String(year - 1), tipLabel: `${salesName ? 'Omzet' : 'Total Omzet'} ${year - 1}`, color: '#64748B', values: lastYear, dashed: true }] : []),
                 ]}
                 tooltipTitleFor={(i) => `${MONTHS_FULL[i]} ${year}`}
                 unit={unit}
