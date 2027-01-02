@@ -498,6 +498,9 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
       closePosForm();
       const r = await listPositions();
       setPositions(r.positions || []);
+      // Segarkan juga state App: Dashboard memakai positions yang sama,
+      // tanpa ini perubahan aktif/nonaktif baru terlihat setelah reload.
+      await onRefresh();
     } catch (requestError) {
       setPosError(requestError.message);
     } finally {
@@ -513,6 +516,7 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
       await updatePosition(p.id, { active: nextPositionActive(p) });
       const r = await listPositions();
       setPositions(r.positions || []);
+      await onRefresh();
     } catch (requestError) {
       setPosError(requestError.message);
     }
@@ -525,6 +529,7 @@ const [createUserOpen, setCreateUserOpen] = useState(false);
       await deletePosition(id);
       const r = await listPositions();
       setPositions(r.positions || []);
+      await onRefresh();
     } catch (requestError) {
       setPosError(requestError.message);
     }
