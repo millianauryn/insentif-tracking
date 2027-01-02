@@ -871,6 +871,7 @@ export default function Documents({
           previewSheet={previewSheet}
           setPreviewSheet={setPreviewSheet}
           previewCache={previewCache}
+          pendingFile={pendingFile}
           previewLoading={previewLoading}
           previewError={previewError}
           onRetryPreview={retryPreview}

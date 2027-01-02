@@ -4,6 +4,8 @@ import { PanelLeft, Loader2 } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { useToast } from '../components/Toast';
 import { fmtMoney0 } from '../lib/format';
+import { previewIncentiveSheet } from '../api';
+import ComboSelect from '../components/ComboSelect';
 
 // Huruf kolom Excel dari indeks (1->A, 27->AA).
 const colLetter = (n) => {
@@ -117,7 +119,7 @@ export default function SheetPickerModal(props) {
 function SheetPickerModalInner({
   parsedSheets, isSalesSheet, isImportableSheet, selectedSheets, toggleSheet, onSetSelection,
   onImportExcel, handleLoadSheet,
-  previewSheet, setPreviewSheet, previewCache, previewLoading, previewError, onRetryPreview,
+  previewSheet, setPreviewSheet, previewCache, previewLoading, previewError, onRetryPreview, pendingFile,
   closePicker,
   importReport, overwriteSheets, toggleOverwrite, importing,
   handleImportSelected, handleOverwriteAll, onImportSheets,
@@ -125,7 +127,6 @@ function SheetPickerModalInner({
   const navigate = useNavigate();
   const toast = useToast();
   const modalRef = useRef(null);
-  const bannerRef = useRef(null);
   const [view, setView] = useState('pick');
   const [sidebarOpen, setSidebarOpen] = useState(() => typeof window === 'undefined' || window.matchMedia('(min-width: 768px)').matches);
   const [sheetQuery, setSheetQuery] = useState('');
@@ -142,7 +143,7 @@ function SheetPickerModalInner({
   const activeSheet = parsedSheets.find((s) => s.sheet === previewSheet) || null;
 
   // Seluruh pasangan konflik (nama orang + periode sama), tidak tergantung
-  // pilihan centang, supaya banner bisa menawarkan pemenang sebelum import.
+  // pilihan centang; penyelesaian dilakukan di halaman konflik.
   const conflictGroups = useMemo(() => {
     const groups = new Map();
     for (const s of parsedSheets) {
@@ -169,10 +170,57 @@ function SheetPickerModalInner({
     onSetSelection(next);
   };
 
-  const jumpToConflicts = () => {
-    setView('pick');
-    bannerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  // Grup konflik yang ikut terpilih: tampil di halaman konflik dan
+  // pemenangnya bisa diganti kapan saja sebelum import dijalankan.
+  const visibleConflictGroups = conflictGroups.filter((g) => g.some((s) => selectedSheets.has(s.sheet)));
+
+  // Klik Import: bila masih ada pasang tercentang dua-duanya, buka halaman
+  // konflik dulu; import hanya jalan bila semua pasang sudah satu pilihan.
+  // Satu pasang konflik per halaman: indeks pasang aktif + label orangnya.
+  const [activeConflictIdx, setActiveConflictIdx] = useState(0);
+  const safeConflictIdx = visibleConflictGroups.length
+    ? Math.min(Math.max(activeConflictIdx, 0), visibleConflictGroups.length - 1)
+    : 0;
+  const personLabelOf = (g) => (g[0].type === 'spv' ? `SPV: ${g[0].spv_name || '-'}` : (g[0].salesman || '-'));
+  const openConflictPage = () => {
+    const idx = visibleConflictGroups.findIndex((g) => g.filter((s) => selectedSheets.has(s.sheet)).length !== 1);
+    setActiveConflictIdx(idx >= 0 ? idx : 0);
+    setView('konflik');
   };
+
+  const handleImportClick = () => {
+    if (activeConflicts.length > 0) { openConflictPage(); return; }
+    handleImportSelected();
+  };
+
+  // Grid A-B di halaman konflik memakai preview yang sama dengan mode Grid
+  // di halaman pilih; yang belum ada di cache dimuat di sini sekali per sheet.
+  const [conflictPreviews, setConflictPreviews] = useState(() => new Map());
+  const [conflictPreviewError, setConflictPreviewError] = useState('');
+  const [conflictRetry, setConflictRetry] = useState(0);
+  const conflictRequestedRef = useRef(new Set());
+  useEffect(() => {
+    if (view !== 'konflik' || !pendingFile) return undefined;
+    const needed = visibleConflictGroups.flatMap((g) => g.map((s) => s.sheet))
+      .filter((name) => !previewCache.has(name) && !conflictPreviews.has(name) && !conflictRequestedRef.current.has(name));
+    if (!needed.length) return undefined;
+    needed.forEach((name) => conflictRequestedRef.current.add(name));
+    let cancelled = false;
+    Promise.allSettled(needed.map((name) => previewIncentiveSheet(pendingFile, name).then((res) => [name, res.rows || []])))
+      .then((results) => {
+        if (cancelled) return;
+        if (results.some((r) => r.status === 'rejected')) setConflictPreviewError('Sebagian preview gagal dimuat.');
+        const ok = results.filter((r) => r.status === 'fulfilled').map((r) => r.value);
+        if (ok.length) {
+          setConflictPreviews((prev) => {
+            const next = new Map(prev);
+            ok.forEach(([name, rows]) => next.set(name, rows));
+            return next;
+          });
+        }
+      });
+    return () => { cancelled = true; };
+  }, [view, pendingFile, visibleConflictGroups, previewCache, conflictPreviews, conflictRetry]);
 
   const visibleSheets = useMemo(() => {
     const q = sheetQuery.trim().toLowerCase();
@@ -328,65 +376,28 @@ function SheetPickerModalInner({
                 </span>
               )}
             </button>
-            <button
-              type="button"
-              className="icon-button cursor-pointer"
-              aria-label={sidebarOpen ? 'Sembunyikan daftar sheet' : 'Tampilkan daftar sheet'}
-              aria-expanded={sidebarOpen}
-              title={sidebarOpen ? 'Sembunyikan daftar sheet' : 'Tampilkan daftar sheet'}
-              onClick={() => setSidebarOpen((v) => !v)}
-            >
-              <PanelLeft size={17} />
-            </button>
+            {view === 'pick' && (
+              <button
+                type="button"
+                className="icon-button cursor-pointer"
+                aria-label={sidebarOpen ? 'Sembunyikan daftar sheet' : 'Tampilkan daftar sheet'}
+                aria-expanded={sidebarOpen}
+                title={sidebarOpen ? 'Sembunyikan daftar sheet' : 'Tampilkan daftar sheet'}
+                onClick={() => setSidebarOpen((v) => !v)}
+              >
+                <PanelLeft size={17} />
+              </button>
+            )}
             <button type="button" className="icon-button cursor-pointer" onClick={closePicker} aria-label="Tutup">✕</button>
           </div>
         </div>
 
-        {view === 'pick' && conflictGroups.length > 0 && (
-          <div ref={bannerRef} className="shrink-0 border-b border-[var(--line)] bg-[var(--bg)] px-3 py-2 md:px-4" role="alert">
-            <p className="text-[12px] font-semibold text-[var(--ink)]">
-              Nama sales/SPV sama muncul lebih dari satu kali ({conflictGroups.length} pasang konflik).
-            </p>
-            <p className="mt-0.5 text-[11px] text-[var(--grey)]">
-              Import hanya memakai satu sheet per sales/SPV per periode. Pilih pemenangnya di bawah, atau impor keduanya lalu gunakan Timpa setelah import pertama.
-            </p>
-            <div className="mt-1.5 flex flex-col gap-1.5">
-              {conflictGroups.map((group) => (
-                <div key={group[0].sheet} className="flex flex-wrap items-stretch gap-1.5 rounded-lg border border-[var(--line)] bg-white p-1.5">
-                  {group.map((s) => {
-                    const isWinner = selectedSheets.has(s.sheet) && group.filter((x) => selectedSheets.has(x.sheet)).length === 1;
-                    return (
-                      <button
-                        key={s.sheet}
-                        type="button"
-                        onClick={() => pickWinner(group, s.sheet)}
-                        className={`flex min-w-[150px] flex-1 cursor-pointer items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-left text-[11.5px] transition-colors ${
-                          isWinner ? 'border-[var(--primary)] bg-[var(--green-soft)]' : 'border-[var(--line)] bg-white hover:bg-[var(--bg)]'
-                        }`}
-                        aria-pressed={selectedSheets.has(s.sheet)}
-                      >
-                        <span className="min-w-0">
-                          <span className="block truncate font-semibold text-[var(--ink)]">{s.sheet}</span>
-                          <span className="block truncate text-[10.5px] text-[var(--grey)] tnum">
-                            Rp {fmtMoney0(s.insentif_total)} · {s.golongan_count ?? '?'} baris
-                          </span>
-                        </span>
-                        <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold ${isWinner ? 'bg-[var(--primary)] text-white' : 'bg-[var(--bg)] text-[var(--grey)]'}`}>
-                          {isWinner ? 'Dipilih' : 'Pilih ini'}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
+        {/* Konflik ditangani di halaman konflik (view === 'konflik') sesudah klik Import. */}
 
         {/* ---------- Body ---------- */}
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
-          {/* Backdrop drawer mobile */}
-          {sidebarOpen && (
+          {/* Backdrop drawer mobile (tidak di halaman konflik) */}
+          {view !== 'konflik' && sidebarOpen && (
             <div
               className="absolute inset-0 z-20 bg-black/30 md:hidden"
               onClick={() => setSidebarOpen(false)}
@@ -398,7 +409,7 @@ function SheetPickerModalInner({
           <aside
             className={`absolute inset-y-0 left-0 z-30 flex w-[300px] shrink-0 flex-col border-r border-[var(--line)] bg-white transition-[width,transform] duration-200 md:static md:z-auto md:translate-y-0 md:overflow-hidden ${
               sidebarOpen ? 'translate-x-0 md:w-[300px]' : '-translate-x-full md:w-0 md:translate-x-0'
-            }`}
+            }${view === 'konflik' ? ' hidden' : ''}`}
             aria-label="Daftar sheet"
           >
             <div className="shrink-0 space-y-1.5 border-b border-[var(--line)] p-2">
@@ -449,13 +460,13 @@ function SheetPickerModalInner({
                 const active = previewSheet === s.sheet;
                 const disabled = !isImportableSheet(s);
                 return (
-                  <li key={s.sheet} className={`flex items-center gap-2 px-2 py-1.5 ${active ? 'bg-[var(--green-soft)]' : ''}`}>
+                  <li key={s.sheet} className={`flex items-center gap-1.5 px-2 py-1 ${active ? 'bg-[var(--green-soft)]' : ''}`}>
                     <input
                       type="checkbox"
                       checked={selectedSheets.has(s.sheet)}
                       disabled={disabled}
                       onChange={(e) => toggleSheet(s.sheet, e.target.checked)}
-                      className="mt-0.5 h-3.5 w-3.5 cursor-pointer accent-[var(--primary)] disabled:cursor-not-allowed"
+                      className="h-3.5 w-3.5 shrink-0 cursor-pointer accent-[var(--primary)] disabled:cursor-not-allowed"
                       aria-label={`Pilih sheet ${s.sheet}`}
                     />
                     <button
@@ -464,18 +475,24 @@ function SheetPickerModalInner({
                       aria-current={active ? 'true' : undefined}
                       className="min-w-0 flex-1 cursor-pointer text-left"
                     >
-                      <span className={`block truncate text-[12px] ${active ? 'font-bold text-[var(--ink)]' : 'font-medium text-[var(--ink)]'}`} title={s.sheet}>{s.sheet}</span>
-                      <span className="block truncate text-[10.5px] text-[var(--grey)]">
+                      {/* Satu baris: nama besar + badge; baris bawah sales/SPV · periode. */}
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <span
+                          className={`min-w-0 truncate text-[13px] leading-snug ${active ? 'font-bold text-[var(--ink)]' : 'font-semibold text-[var(--ink)]'}`}
+                          title={s.sheet}
+                        >
+                          {s.sheet}
+                        </span>
+                        {s.type === 'spv' && <span className="shrink-0 rounded bg-[var(--bg)] px-1 py-px text-[9.5px] font-bold text-[var(--grey)]">SPV</span>}
+                        {conflictedSheets.has(s.sheet) && <span className="shrink-0 rounded bg-[#FFF7E6] px-1 py-px text-[9.5px] font-bold text-[#92600A]">Konflik</span>}
+                        {s.error && <span className="shrink-0 rounded bg-[var(--danger-soft)] px-1 py-px text-[9.5px] font-bold text-[var(--danger)]">Gagal</span>}
+                        {disabled && !s.error && <span className="shrink-0 rounded bg-[var(--bg)] px-1 py-px text-[9.5px] font-bold text-[var(--grey)]">Diabaikan</span>}
+                      </span>
+                      <span className="block truncate text-[11px] leading-snug text-[var(--grey)]">
                         {s.type === 'spv' ? (s.spv_name || 'SPV') : (s.salesman || '-')}
                         {s.period ? ` · ${s.period}` : ''}
                       </span>
                     </button>
-                    <span className="flex shrink-0 flex-col items-end gap-0.5">
-                      {s.type === 'spv' && <span className="rounded bg-[var(--bg)] px-1.5 py-px text-[9.5px] font-bold text-[var(--grey)]">SPV</span>}
-                      {conflictedSheets.has(s.sheet) && <span className="rounded bg-[#FFF7E6] px-1.5 py-px text-[9.5px] font-bold text-[#92600A]">Konflik</span>}
-                      {s.error && <span className="rounded bg-[var(--danger-soft)] px-1.5 py-px text-[9.5px] font-bold text-[var(--danger)]">Gagal</span>}
-                      {disabled && !s.error && <span className="rounded bg-[var(--bg)] px-1.5 py-px text-[9.5px] font-bold text-[var(--grey)]">Diabaikan</span>}
-                    </span>
                   </li>
                 );
               })}
@@ -639,6 +656,176 @@ function SheetPickerModalInner({
             </section>
           )}
 
+          {/* Halaman konflik: muncul sesudah klik Import bila masih ada pasang
+              tercentang dua-duanya. Grid A-E kedua sheet berdampingan, sama
+              seperti mode Grid di preview halaman pilih. */}
+          {view === 'konflik' && (
+            <section className="flex min-h-0 min-w-0 flex-1 flex-col" aria-label="Selesaikan konflik sheet">
+              <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-[var(--line)] px-3 py-2 md:px-4">
+                <h3 className="mr-0.5 text-[12px] font-bold">Konflik</h3>
+                <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Daftar nama konflik">
+                  {visibleConflictGroups.map((g, gi) => {
+                    const done = g.filter((s) => selectedSheets.has(s.sheet));
+                    const aktif = gi === safeConflictIdx;
+                    return (
+                      <button
+                        key={g[0].sheet}
+                        type="button"
+                        onClick={() => setActiveConflictIdx(gi)}
+                        aria-current={aktif ? 'true' : undefined}
+                        className={`cursor-pointer rounded-full border px-2 py-1 text-[11px] font-semibold transition-colors ${
+                          aktif ? 'border-[var(--primary)] bg-[var(--green-soft)] text-[#0b6b4b]' : 'border-[var(--line)] bg-white text-[var(--ink-2)] hover:bg-[var(--bg)]'
+                        }`}
+                      >
+                        {done.length === 1 ? `✓ ${personLabelOf(g)}: ${done[0].sheet}` : `• ${personLabelOf(g)}`}
+                      </button>
+                    );
+                  })}
+                </div>
+                {visibleConflictGroups.length > 1 && (
+                  <span className="ml-auto flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      aria-label="Konflik sebelumnya"
+                      className="button secondary cursor-pointer px-2 py-0.5 text-[11px] disabled:cursor-not-allowed disabled:opacity-40"
+                      disabled={safeConflictIdx === 0}
+                      onClick={() => setActiveConflictIdx(safeConflictIdx - 1)}
+                    >
+                      Sebelumnya
+                    </button>
+                    <span className="tnum text-[11px] whitespace-nowrap text-[var(--grey)]">{safeConflictIdx + 1}/{visibleConflictGroups.length}</span>
+                    <button
+                      type="button"
+                      aria-label="Konflik berikutnya"
+                      className="button secondary cursor-pointer px-2 py-0.5 text-[11px] disabled:cursor-not-allowed disabled:opacity-40"
+                      disabled={safeConflictIdx >= visibleConflictGroups.length - 1}
+                      onClick={() => setActiveConflictIdx(safeConflictIdx + 1)}
+                    >
+                      Berikutnya
+                    </button>
+                  </span>
+                )}
+              </div>
+              {conflictPreviewError && (
+                <p className="flex shrink-0 items-center gap-2 border-b border-[var(--line)] px-3 py-1.5 text-[11.5px] text-[var(--danger)] md:px-4" role="alert">
+                  {conflictPreviewError}
+                  <button
+                    type="button"
+                    className="button secondary cursor-pointer px-1.5 py-0.5 text-[10.5px]"
+                    onClick={() => { conflictRequestedRef.current.clear(); setConflictPreviewError(''); setConflictRetry((c) => c + 1); }}
+                  >
+                    Coba lagi
+                  </button>
+                </p>
+              )}
+              <div className="flex min-h-0 flex-1 flex-col px-3 py-2 md:px-4">
+                {visibleConflictGroups.length === 0 && (
+                  <p className="text-[12px] text-[var(--grey)]">Tidak ada konflik pada sheet yang terpilih.</p>
+                )}
+                {visibleConflictGroups.map((group, gi) => {
+                  if (gi !== safeConflictIdx) return null;
+                  const first = group[0];
+                  const personLabel = personLabelOf(group);
+                  const resolvedTo = group.filter((s) => selectedSheets.has(s.sheet));
+                  const groupKey = group[0].sheet;
+                  const winnerName = resolvedTo.length === 1 ? resolvedTo[0].sheet : first.sheet;
+                  const chooseWinner = (sheet) => {
+                    pickWinner(group, sheet);
+                    // Loncat otomatis ke pasang belum dipilih berikutnya.
+                    const nextIdx = visibleConflictGroups.findIndex((g, i) => i !== safeConflictIdx && g.filter((s) => selectedSheets.has(s.sheet)).length !== 1);
+                    if (nextIdx >= 0) setActiveConflictIdx(nextIdx);
+                  };
+                  return (
+                    <div key={groupKey} className="flex min-h-0 flex-1 flex-col">
+                      <div className="mb-2 flex flex-wrap items-center gap-2">
+                        <span className="text-[12.5px] font-bold">{personLabel}</span>
+                        <span className="tnum text-[11px] text-[var(--grey)]">{first.period || '-'}</span>
+                        <div className="min-w-[240px] flex-1">
+                          <ComboSelect
+                            compact
+                            ariaLabel={`Sheet pemenang ${personLabel}`}
+                            displayValue={winnerName}
+                            value={winnerName}
+                            options={group.map((s) => ({
+                              value: s.sheet,
+                              hint: `Rp ${fmtMoney0(s.insentif_total)} · ${s.golongan_count ?? '?'} baris`,
+                              data: s,
+                            }))}
+                            onChange={(_name, _picked, opt) => {
+                              const sheet = opt?.data?.sheet;
+                              if (sheet) chooseWinner(sheet);
+                            }}
+                            placeholder="Pilih sheet"
+                          />
+                        </div>
+                        {resolvedTo.length === 1 ? (
+                          <span className="shrink-0 rounded bg-[var(--green-soft)] px-1.5 py-0.5 text-[10px] font-bold text-[#0b6b4b]">Sudah dipilih: {resolvedTo[0].sheet}</span>
+                        ) : (
+                          <span className="shrink-0 rounded bg-[#FFF7E6] px-1.5 py-0.5 text-[10px] font-bold text-[#92600A]">Belum dipilih</span>
+                        )}
+                      </div>
+                      <div className="flex min-h-0 flex-1 gap-2 overflow-hidden">
+                        {group.map((s, gi) => {
+                          const isWinner = resolvedTo.length === 1 && resolvedTo[0].sheet === s.sheet;
+                          const rows = previewCache.get(s.sheet) || conflictPreviews.get(s.sheet) || null;
+                          return (
+                            <div
+                              key={s.sheet}
+                              className={`flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-md border ${
+                                isWinner ? 'border-[var(--primary)]' : 'border-[var(--line)]'
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => chooseWinner(s.sheet)}
+                                aria-pressed={isWinner}
+                                aria-label={`Pilih ${s.sheet}`}
+                                title={`Jadikan ${s.sheet} pemenang`}
+                                className={`flex w-full cursor-pointer items-center gap-1.5 px-2.5 py-1.5 text-left transition-colors ${isWinner ? 'bg-[var(--green-soft)] hover:brightness-95' : 'bg-white hover:bg-[var(--bg)]'}`}
+                              >
+                                <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-full text-[10px] font-bold text-white ${isWinner ? 'bg-[var(--primary)]' : 'bg-[var(--grey)]'}`}>{String.fromCharCode(65 + gi)}</span>
+                                <span className="min-w-0 flex-1 truncate text-[13px] font-bold text-[var(--ink)]" title={s.sheet}>{s.sheet}</span>
+                                <span className="tnum hidden shrink-0 truncate text-[10.5px] text-[var(--grey)] sm:block">
+                                  Rp {fmtMoney0(s.insentif_total)} · {s.golongan_count ?? '?'} baris
+                                </span>
+                                {isWinner
+                                  ? <span className="shrink-0 rounded bg-[var(--primary)] px-1.5 py-0.5 text-[10px] font-bold text-white">Dipilih</span>
+                                  : <span className="shrink-0 rounded bg-[var(--bg)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--grey)]">Pilih ini</span>}
+                              </button>
+                              <div className="spm-gridwrap min-h-0 flex-1 border-t border-[var(--line)]">
+                                <table className="spm-grid" aria-label={`Grid ${s.sheet}`}>
+                                  <thead>
+                                    <tr>
+                                      <th className="rownum tnum" aria-label="Nomor baris">#</th>
+                                      {['A', 'B', 'C', 'D', 'E'].map((l) => <th key={l}>{l}</th>)}
+                                    </tr>
+                                  </thead>
+                                  <tbody>
+                                    {!rows && (
+                                      <tr><td colSpan={6} className="text-center text-[var(--grey)]">Memuat preview...</td></tr>
+                                    )}
+                                    {rows && rows.length === 0 && (
+                                      <tr><td colSpan={6} className="text-center text-[var(--grey)]">Sheet ini tidak punya baris yang bisa dipratinjau.</td></tr>
+                                    )}
+                                    {rows?.map((row, i) => {
+                                      const gaps = i > 0 ? row.r - rows[i - 1].r - 1 : 0;
+                                      return <RowGroup key={`${row.r}-${i}`} row={row} gaps={gaps} />;
+                                    })}
+                                  </tbody>
+                                </table>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+                {/* Navigasi pasang ada di baris atas halaman konflik. */}
+              </div>
+            </section>
+          )}
+
           {/* Area utama: hasil import (tab Hasil Import) */}
           {view === 'report' && (
             <section className="flex min-h-0 min-w-0 flex-1 flex-col" aria-label="Hasil import">
@@ -750,25 +937,39 @@ function SheetPickerModalInner({
 
         {/* ---------- Footer ---------- */}
         <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-[var(--line)] px-3 py-2.5 md:px-4">
+          {view === 'konflik' && (
+            <button type="button" className="text-button cursor-pointer" onClick={() => setView('pick')}>Kembali</button>
+          )}
           <span className="text-[12px] text-[var(--grey)]">
             <strong className="tnum text-[var(--ink)]">{selectedSheets.size}</strong> sheet terpilih dari <span className="tnum">{importableCount}</span> valid
           </span>
-          {activeConflicts.length > 0 && (
+          {view === 'pick' && activeConflicts.length > 0 && (
             <button
               type="button"
-              onClick={jumpToConflicts}
+              onClick={openConflictPage}
               className="cursor-pointer rounded bg-[#FFF7E6] px-2 py-0.5 text-[11px] font-semibold text-[#92600A] hover:brightness-95"
             >
               {activeConflicts.length} konflik masih tercentang dua-duanya, klik untuk menyelesaikan
             </button>
+          )}
+          {view === 'konflik' && (
+            activeConflicts.length > 0 ? (
+              <span className="rounded bg-[#FFF7E6] px-2 py-0.5 text-[11px] font-semibold text-[#92600A]">
+                {activeConflicts.length} pasang belum dipilih
+              </span>
+            ) : (
+              <span className="rounded bg-[var(--green-soft)] px-2 py-0.5 text-[11px] font-semibold text-[#0b6b4b]">
+                Semua konflik selesai
+              </span>
+            )
           )}
           <div className="ml-auto flex items-center gap-2">
             <button type="button" className="text-button cursor-pointer" onClick={closePicker}>Batal</button>
             <Button
               size="sm"
               type="button"
-              disabled={importing || !selectedSheets.size || !onImportSheets}
-              onClick={() => handleImportSelected()}
+              disabled={importing || !selectedSheets.size || !onImportSheets || (view === 'konflik' && activeConflicts.length > 0)}
+              onClick={handleImportClick}
             >
               {importing ? (
                 <span className="inline-flex items-center gap-1.5">
@@ -785,20 +986,11 @@ function SheetPickerModalInner({
   );
 }
 
-// Baris grid + indikator gap: preview hanya mengirim baris tersaring, jadi
-// lompatan nomor baris diberi label jumlah baris yang dilewati (tidak bisa
-// dibuka karena datanya memang tidak dikirim API).
-function RowGroup({ row, gaps }) {
+// Baris grid preview (dipakai mode Grid dan halaman konflik).
+function RowGroup({ row }) {
   const total = TOTAL_RE.test(cellTextOf(row, 1));
   return (
     <>
-      {gaps > 0 && (
-        <tr className="spm-gaprow" aria-hidden="true">
-          <td colSpan={6} className="tnum">
-            {gaps} baris kosong dilewati (baris Excel {row.r - gaps === row.r - 1 ? row.r - 1 : `${row.r - gaps}–${row.r - 1}`})
-          </td>
-        </tr>
-      )}
       <tr className={total ? 'spm-totalrow' : row.spacer ? 'spm-spacerrow' : ''}>
         <th className="rownum tnum">{row.r}</th>
         {[1, 2, 3, 4, 5].map((col) => {
